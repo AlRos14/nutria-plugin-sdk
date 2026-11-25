@@ -1,6 +1,6 @@
 # Reviewable actions and external writes
 
-SDK 0.6.0 schema 6.0 defines one reviewable-action architecture:
+SDK 0.8.0 schema 6.0 defines one reviewable-action architecture:
 
 ```text
 ChatBotNutralia -> task context, encrypted draft, revision, approval, idempotency, receipts
@@ -36,9 +36,9 @@ requirements, input bindings, and `reviewable_action_id`:
   },
   "reviewable_action_id": "whatsapp-text",
   "inputs": [
-    {"kind": "value", "semantic_field": "recipient", "argument_name": "recipient", "sensitivity": "personal", "requires_provenance": true, "accepted_origins": ["current_user", "world_resource"]},
-    {"kind": "value", "semantic_field": "body", "argument_name": "body", "sensitivity": "personal", "accepted_origins": ["current_user"]},
-    {"kind": "value", "semantic_field": "idempotency_key", "argument_name": "idempotency_key", "sensitivity": "safe", "accepted_origins": ["current_user"]}
+    {"kind": "value", "semantic_field": "recipient", "argument_name": "recipient", "data_class": "personal_identifier", "accepted_origins": ["current_user", "world_resource"]},
+    {"kind": "value", "semantic_field": "body", "argument_name": "body", "data_class": "personal_content", "accepted_origins": ["current_user"]},
+    {"kind": "value", "semantic_field": "idempotency_key", "argument_name": "idempotency_key", "data_class": "non_personal", "accepted_origins": ["current_user"]}
   ]
 }
 ```
@@ -75,6 +75,47 @@ producing `prepared_action`. It uses `read` when it only resolves authoritative
 recipient/thread/source fingerprints, or `write` when it mutates local durable
 state. The action's `prepare_capability` and `execute_capability` must be
 distinct and use the same connection.
+
+## Preview receipts and host-control bindings
+
+A preparation tool whose input schema marks an argument with `x-nutria-host-control` must return
+the matching fingerprint in the preview's **top-level `receipt` object**:
+
+| Schema marker | Receipt field |
+|---|---|
+| `prepared_action.state_fingerprint` | `state_fingerprint` |
+| `prepared_action.normalized_effect_fingerprint` | `normalized_effect_fingerprint` |
+
+The Host projects the same markers into `metadata.host_control_bindings` and refuses a preview
+that omits or blanks a bound field. `nutria_plugin.PluginReceipt` models the object; the Host may
+add its own fields (`policy_set_fingerprint`, `review_state`), so unknown keys are preserved.
+
+`nutria_plugin.assert_receipt_bindings(input_schema, preview_result)` raises
+`ReceiptBindingError` naming every missing or empty field. `check_receipt_bindings` returns the
+same findings as stable `missing_receipt_field:<field>` / `empty_receipt_field:<field>` codes.
+`RECEIPT_CONFORMANCE_VECTORS` are shared positive and negative cases for plugin tests and hosts.
+
+A plugin test can check every tool of its MCP server without importing the SDK's MCP stack:
+
+```python
+from nutria_plugin import assert_server_receipt_bindings
+
+tools = mcp._tool_manager.list_tools()  # or any objects with name + parameters/inputSchema
+previews = {"create_shipment": await create_shipment(..., preview_only=True)}
+checked = assert_server_receipt_bindings(tools, previews)
+```
+
+Only tools whose schema declares a host-control marker are checked; a host-controlled tool with
+no supplied preview is an error. A Host test can prove its adapter still carries the receipt:
+
+```python
+from nutria_plugin import assert_host_preserves_receipt
+
+assert_host_preserves_receipt(host_tool_result, provider_preview, input_schema=tool_schema)
+```
+
+The helper is dependency-free: it accepts the Host's `ToolResult` shape (a `receipt` attribute or
+a `data` mapping) and fails when a bound field was dropped, blanked, or changed.
 
 ## Host lifecycle
 

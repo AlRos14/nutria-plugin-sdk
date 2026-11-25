@@ -3,13 +3,22 @@
 An agent that answers a person outside the company works in a `public_customer` turn. A capability is offered to that
 audience only if its manifest says so (`requirements.audience` contains `public_customer`). Most capabilities are not.
 
+## Audience vocabulary
+
+`requirements.audience` accepts exactly `public_customer`, `private_internal`, and `team_internal`. The SDK rejects any
+other value; the Host uses the same closed vocabulary.
+
 ## The rule
 
 A capability offered to `public_customer`:
 
 - is a **read** (`effect: read`); writes and sends go through the host's own approval path;
 - takes **no person-identifying input** (`data_class: personal_identifier`) except the one scoped to the conversation contact;
-- if it returns `personal_content` or `special_category` data, **must scope an input to the conversation contact**.
+- if it returns `personal_identifier`, `personal_content`, or `special_category` data, **must scope an input to the
+  conversation contact**. Those three classes are private outputs.
+
+A capability **not** offered to `public_customer` must not declare `scope: "conversation_contact"`: the scope exists only
+to pin an outside-audience turn.
 
 ## Scoping an input
 

@@ -13,6 +13,9 @@ from .hierarchy import HierarchicalAttributeDescriptor
 
 _RESOURCE_TYPE_PATTERN = r"^[a-z][a-z0-9_.-]{0,127}$"
 
+#: The audience vocabulary shared with the Host. Unknown values fail validation.
+AUDIENCE_VOCABULARY = frozenset({"public_customer", "private_internal", "team_internal"})
+
 
 class CapabilityEffect(str, Enum):
     READ = "read"
@@ -42,6 +45,12 @@ class DataClass(str, Enum):
     PERSONAL_IDENTIFIER = "personal_identifier"
     PERSONAL_CONTENT = "personal_content"
     SPECIAL_CATEGORY = "special_category"
+
+
+#: Output classes the Host treats as private for an outside audience.
+PRIVATE_OUTPUT_CLASSES = frozenset(
+    {DataClass.PERSONAL_IDENTIFIER, DataClass.PERSONAL_CONTENT, DataClass.SPECIAL_CATEGORY}
+)
 
 
 class CapabilityExposure(str, Enum):
@@ -182,7 +191,16 @@ class CapabilityRequirement(BaseModel):
     @field_validator("audience")
     @classmethod
     def _validate_audience(cls, value: list[str]) -> list[str]:
-        return list(dict.fromkeys(item.strip() for item in value if item.strip()))
+        cleaned = list(dict.fromkeys(item.strip() for item in value if item.strip()))
+        unknown = sorted(set(cleaned) - AUDIENCE_VOCABULARY)
+        if unknown:
+            raise ValueError(
+                "capability audience must use "
+                + ", ".join(sorted(AUDIENCE_VOCABULARY))
+                + "; unknown: "
+                + ", ".join(unknown)
+            )
+        return cleaned
 
 
 class ResourceBinding(BaseModel):
@@ -419,6 +437,10 @@ class CapabilityDescriptor(BaseModel):
             raise ValueError("a capability may scope only one input to the conversation contact")
         if scoped and self.effect != CapabilityEffect.READ:
             raise ValueError("only read capabilities may scope an input to the conversation contact")
+        if scoped and "public_customer" not in self.requirements.audience:
+            raise ValueError(
+                "a conversation-scoped input requires the public_customer audience"
+            )
         if "public_customer" in self.requirements.audience:
             if self.effect != CapabilityEffect.READ:
                 raise ValueError("only read capabilities may be offered to the public_customer audience")
@@ -433,12 +455,11 @@ class CapabilityDescriptor(BaseModel):
                     "scope it to the conversation contact"
                 )
             if not scoped and any(
-                out.data_class in {DataClass.PERSONAL_CONTENT, DataClass.SPECIAL_CATEGORY}
-                for out in self.produces
+                out.data_class in PRIVATE_OUTPUT_CLASSES for out in self.produces
             ):
                 raise ValueError(
-                    "a public_customer capability that returns personal content must scope an input "
-                    "to the conversation contact"
+                    "a public_customer capability that returns personal or identifying content "
+                    "must scope an input to the conversation contact"
                 )
         output_names = [item.output_name for item in self.produces]
         if len(output_names) != len(set(output_names)):
@@ -483,10 +504,3 @@ class CapabilityDescriptor(BaseModel):
             if not self.inputs:
                 raise ValueError("model-selectable writes require declared inputs")
         return self
-
-
-def normalize_capability_map(value: Any) -> list[CapabilityDescriptor]:
-    """Parse a manifest capability list with a useful validation error."""
-    if not isinstance(value, list):
-        raise ValueError("capabilities must be a list of capability descriptors")
-    return [CapabilityDescriptor.model_validate(item) for item in value]

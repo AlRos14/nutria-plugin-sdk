@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.6.2 exposes the strict schema 6.0 API.
+SDK 0.8.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -11,15 +11,19 @@ from nutria_plugin import (
     ResourceBinding, ResourceType, ResourceTypeDescriptor,
     WorldProjectionDescriptor, WorldProviderDescriptor,
     PreparedActionDescriptor, IdempotencyDescriptor, CompletionDescriptor,
-    NonCallableReason,
+    NonCallableReason, AUDIENCE_VOCABULARY, PRIVATE_OUTPUT_CLASSES,
     ReviewableActionContract, ReviewableActionField, ReviewableActionMode,
-    PreparationToolContract,
     PluginAdminExtension, PluginAdminExtensionKind,
     PluginAdminExtensionPlacement,
     PluginAdminFlow, PluginAdminFlowKind, PluginAdminFlowPlacement,
     PluginBundleError, load_plugin_bundle, extract_plugin_bundle, validate_zip,
     PackagingError, scaffold_plugin, pack_plugin, validate_plugin_dir,
     SignatureStatus, generate_keypair, sign_manifest, verify_manifest,
+    PluginReceipt, ReceiptBindingError, HOST_CONTROL_RECEIPT_FIELDS,
+    RECEIPT_CONFORMANCE_VECTORS, required_receipt_fields,
+    check_receipt_bindings, assert_receipt_bindings,
+    assert_server_receipt_bindings, host_controlled_tools,
+    assert_host_preserves_receipt,
 )
 ```
 
@@ -87,3 +91,22 @@ arguments = apply_conversation_scope(capability, {"chat": "whatever the model se
 
 For a capability offered to `public_customer`, the argument declared with `scope: "conversation_contact"` is replaced by the
 conversation contact. See `outside-audience.md`.
+
+## Preview receipts
+
+```python
+from nutria_plugin import (
+    PluginReceipt, ReceiptBindingError,
+    assert_receipt_bindings, assert_server_receipt_bindings,
+    assert_host_preserves_receipt,
+)
+
+receipt = PluginReceipt.model_validate(preview["receipt"])
+assert_receipt_bindings(tool_input_schema, preview)
+checked = assert_server_receipt_bindings(server_tools, {"create_shipment": preview})
+assert_host_preserves_receipt(host_tool_result, preview, input_schema=tool_input_schema)
+```
+
+A tool argument marked `x-nutria-host-control` binds a top-level `receipt` field. The shared
+`RECEIPT_CONFORMANCE_VECTORS` cover a populated receipt, a missing receipt, and empty fields. See
+`reviewable-actions.md`.

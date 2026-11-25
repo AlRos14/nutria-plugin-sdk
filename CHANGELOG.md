@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.8.0
+
+Breaking for manifests that relied on the older, looser audience rules; additive for receipt-aware plugins.
+
+- Model the prepared-preview receipt. `PluginReceipt` describes the top-level `receipt` object;
+  `HOST_CONTROL_RECEIPT_FIELDS` maps `prepared_action.state_fingerprint` and
+  `prepared_action.normalized_effect_fingerprint` to `state_fingerprint` and
+  `normalized_effect_fingerprint`; `required_receipt_fields` reads both per-argument
+  `x-nutria-host-control` markers and projected `metadata.host_control_bindings`.
+- Add `check_receipt_bindings` and `assert_receipt_bindings`; the latter raises `ReceiptBindingError`
+  naming every missing or empty field. Add `RECEIPT_CONFORMANCE_VECTORS` next to the existing preview
+  vectors.
+- Add `assert_server_receipt_bindings`/`host_controlled_tools` for plugin tests over every tool whose
+  schema declares a host-control marker, and dependency-free `assert_host_preserves_receipt` for Host
+  adapter tests.
+- Enforce the closed audience vocabulary (`public_customer`, `private_internal`, `team_internal`).
+  Unknown audience values now fail validation.
+- Treat `personal_identifier` as a private output class, like the Host. A `public_customer` capability
+  returning `personal_identifier`, `personal_content`, or `special_category` must scope an input to the
+  conversation contact.
+- Require the `public_customer` audience when an input declares `scope: "conversation_contact"`.
+- `__version__` now comes from package metadata (or the adjacent `pyproject.toml` in a source
+  checkout), with a test that it equals the project version.
+- Remove unused `PreparationToolContract` and `normalize_capability_map`.
+
+### Migration notes
+
+- A `public_customer` capability that returns `personal_identifier` without a conversation-scoped input
+  is now rejected. Either scope the contact input or drop `public_customer` from its audience. MRW
+  `mrw.shipments.status` is one such capability in 0.8.9-beta.
+- A capability that declares `scope: "conversation_contact"` must also declare `public_customer`;
+  internal-only capabilities cannot use the scope.
+- Replace any audience value outside the three-name vocabulary; `everyone` and similar values are
+  invalid.
+- Plugins importing `PreparationToolContract` or calling `normalize_capability_map` must remove those
+  references; both were unused and are gone.
+- A plugin that had pinned `nutria-plugin>=0.6.1` inherits these stricter rules on upgrade; validate
+  before publishing.
+
 ## 0.7.0
 
 Additive; manifests that do not use the new field are unchanged.

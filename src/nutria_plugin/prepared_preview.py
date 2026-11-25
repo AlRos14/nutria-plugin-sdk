@@ -12,16 +12,308 @@ host; ``personal_arguments`` only lets a host state which values are checked for
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
+from pydantic import BaseModel, Field, field_validator
+
 HOST_CONTROL_SCHEMA_KEY = "x-nutria-host-control"
+
+#: The only host-control markers the Host projects, and the top-level receipt field each binds.
+HOST_CONTROL_RECEIPT_FIELDS: dict[str, str] = {
+    "prepared_action.state_fingerprint": "state_fingerprint",
+    "prepared_action.normalized_effect_fingerprint": "normalized_effect_fingerprint",
+}
 
 UNDECLARED = "undeclared_argument"
 MISSING_REQUIRED = "missing_required_argument"
 OMITTED = "supplied_argument_omitted"
 CONTRADICTED = "supplied_argument_contradicted"
 NOT_A_PREVIEW = "snapshot_is_not_a_preview"
+MISSING_RECEIPT_FIELD = "missing_receipt_field"
+EMPTY_RECEIPT_FIELD = "empty_receipt_field"
+
+
+class PluginReceipt(BaseModel):
+    """The top-level ``receipt`` object of a host-controlled preview.
+
+    A capability whose input schema marks an argument with ``x-nutria-host-control`` must return
+    the matching fingerprint in this object. The Host adds its own fields (for example
+    ``policy_set_fingerprint`` or ``review_state``), so extra keys are preserved.
+    """
+
+    state_fingerprint: str | None = Field(default=None, min_length=1)
+    normalized_effect_fingerprint: str | None = Field(default=None, min_length=1)
+
+    model_config = {"extra": "allow"}
+
+    @field_validator("state_fingerprint", "normalized_effect_fingerprint")
+    @classmethod
+    def _must_not_be_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("a receipt fingerprint must not be blank")
+        return value
+
+
+class ReceiptBindingError(ValueError):
+    """Raised when a preview receipt omits, blanks, or alters a bound receipt field."""
+
+    def __init__(
+        self,
+        missing: Iterable[str] = (),
+        empty: Iterable[str] = (),
+        altered: Iterable[str] = (),
+        *,
+        context: str = "",
+        reason: str = "",
+    ) -> None:
+        self.missing_fields = tuple(dict.fromkeys(missing))
+        self.empty_fields = tuple(dict.fromkeys(empty))
+        self.altered_fields = tuple(dict.fromkeys(altered))
+        problems: list[str] = []
+        if self.missing_fields:
+            problems.append("missing " + ", ".join(self.missing_fields))
+        if self.empty_fields:
+            problems.append("empty " + ", ".join(self.empty_fields))
+        if self.altered_fields:
+            problems.append("altered " + ", ".join(self.altered_fields))
+        detail = "; ".join(problems) or reason or "no bound receipt field was supplied"
+        where = f"{context}: " if context else ""
+        super().__init__(
+            where
+            + "preview receipt does not preserve declared host-control binding evidence: "
+            + detail
+            + "."
+        )
+
+
+def receipt_field_for_control(marker: Any) -> str | None:
+    """The receipt field bound by one ``x-nutria-host-control`` marker, if the Host understands it."""
+    return HOST_CONTROL_RECEIPT_FIELDS.get(str(marker or "").strip())
+
+
+def _schema_properties(input_schema: Any) -> Mapping[str, Any]:
+    if not isinstance(input_schema, Mapping):
+        return {}
+    properties = input_schema.get("properties")
+    if isinstance(properties, Mapping):
+        return properties
+    for key in ("function", "inputSchema", "input_schema", "parameters"):
+        nested = input_schema.get(key)
+        if isinstance(nested, Mapping):
+            found = _schema_properties(nested)
+            if found:
+                return found
+    return {}
+
+
+def _schema_metadata(input_schema: Any) -> Mapping[str, Any]:
+    if not isinstance(input_schema, Mapping):
+        return {}
+    metadata = input_schema.get("metadata")
+    if isinstance(metadata, Mapping):
+        return metadata
+    function = input_schema.get("function")
+    if isinstance(function, Mapping):
+        nested = function.get("metadata")
+        if isinstance(nested, Mapping):
+            return nested
+    return {}
+
+
+def required_receipt_fields(input_schema: Any) -> list[str]:
+    """Receipt fields a preview must populate for one tool input schema.
+
+    Both forms the Host understands are read: per-argument ``x-nutria-host-control`` markers and
+    the projected ``metadata.host_control_bindings`` mapping.
+    """
+    fields: list[str] = []
+    for descriptor in _schema_properties(input_schema).values():
+        if isinstance(descriptor, Mapping):
+            field = receipt_field_for_control(descriptor.get(HOST_CONTROL_SCHEMA_KEY))
+            if field is not None:
+                fields.append(field)
+    bindings = _schema_metadata(input_schema).get("host_control_bindings")
+    if isinstance(bindings, Mapping):
+        for marker in bindings.values():
+            field = receipt_field_for_control(marker)
+            if field is not None:
+                fields.append(field)
+    return list(dict.fromkeys(fields))
+
+
+def _preview_receipt(preview_result: Any) -> Mapping[str, Any] | None:
+    if isinstance(preview_result, PluginReceipt):
+        return preview_result.model_dump(exclude_none=True)
+    if isinstance(preview_result, Mapping):
+        receipt = preview_result.get("receipt")
+        return receipt if isinstance(receipt, Mapping) else None
+    receipt = getattr(preview_result, "receipt", None)
+    if isinstance(receipt, PluginReceipt):
+        return receipt.model_dump(exclude_none=True)
+    return receipt if isinstance(receipt, Mapping) else None
+
+
+def check_receipt_bindings(input_schema: Any, preview_result: Any) -> list[str]:
+    """Return ``"<code>:<field>"`` violations; an empty list means every binding is populated."""
+    required = required_receipt_fields(input_schema)
+    if not required:
+        return []
+    receipt = _preview_receipt(preview_result)
+    violations: list[str] = []
+    for field in required:
+        if not isinstance(receipt, Mapping) or field not in receipt:
+            violations.append(f"{MISSING_RECEIPT_FIELD}:{field}")
+        elif _is_unset(receipt[field]):
+            violations.append(f"{EMPTY_RECEIPT_FIELD}:{field}")
+    return violations
+
+
+def assert_receipt_bindings(input_schema: Any, preview_result: Any) -> None:
+    """Raise :class:`ReceiptBindingError` naming every missing or empty bound receipt field."""
+    required = required_receipt_fields(input_schema)
+    if not required:
+        return
+    receipt = _preview_receipt(preview_result)
+    missing: list[str] = []
+    empty: list[str] = []
+    for field in required:
+        if not isinstance(receipt, Mapping) or field not in receipt:
+            missing.append(field)
+        elif _is_unset(receipt[field]):
+            empty.append(field)
+    if missing or empty:
+        raise ReceiptBindingError(missing, empty)
+
+
+def _tool_name(tool: Any) -> str:
+    if isinstance(tool, Mapping):
+        return str(tool.get("name") or "")
+    return str(getattr(tool, "name", "") or "")
+
+
+def _tool_schema(tool: Any) -> Mapping[str, Any]:
+    if isinstance(tool, Mapping):
+        for key in ("inputSchema", "input_schema", "parameters", "schema"):
+            value = tool.get(key)
+            if isinstance(value, Mapping):
+                return value
+        return tool if "properties" in tool else {}
+    for attribute in ("parameters", "inputSchema", "input_schema", "schema"):
+        value = getattr(tool, attribute, None)
+        if isinstance(value, Mapping):
+            return value
+    return {}
+
+
+def host_controlled_tools(tools: Iterable[Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """``(name, input_schema)`` for every server tool that declares a host-control binding."""
+    found: list[tuple[str, Mapping[str, Any]]] = []
+    for tool in tools:
+        schema = _tool_schema(tool)
+        if required_receipt_fields(schema):
+            found.append((_tool_name(tool), schema))
+    return found
+
+
+def assert_server_receipt_bindings(
+    tools: Iterable[Any],
+    previews: Mapping[str, Any],
+) -> int:
+    """Check every host-controlled tool of an MCP server against its preview result.
+
+    ``tools`` is any iterable of MCP tool objects or mappings (``name`` plus a schema under
+    ``parameters``/``inputSchema``); ``previews`` maps tool name to the exact preview payload.
+    Returns the number of tools checked.
+    """
+    checked = 0
+    for name, schema in host_controlled_tools(tools):
+        if name not in previews:
+            raise ReceiptBindingError(
+                context=f"tool {name!r}",
+                reason="no preview result was supplied",
+            )
+        try:
+            assert_receipt_bindings(schema, previews[name])
+        except ReceiptBindingError as exc:
+            raise ReceiptBindingError(
+                exc.missing_fields,
+                exc.empty_fields,
+                exc.altered_fields,
+                context=f"tool {name!r}",
+            ) from exc
+        checked += 1
+    return checked
+
+
+def _host_receipt(tool_result_like: Any) -> Mapping[str, Any]:
+    if isinstance(tool_result_like, PluginReceipt):
+        return tool_result_like.model_dump(exclude_none=True)
+    if isinstance(tool_result_like, Mapping):
+        receipt = tool_result_like.get("receipt")
+        if isinstance(receipt, Mapping):
+            return receipt
+        data = tool_result_like.get("data")
+        if isinstance(data, Mapping) and isinstance(data.get("receipt"), Mapping):
+            return data["receipt"]
+        return {}
+    receipt = getattr(tool_result_like, "receipt", None)
+    if isinstance(receipt, PluginReceipt):
+        return receipt.model_dump(exclude_none=True)
+    if isinstance(receipt, Mapping):
+        return receipt
+    data = getattr(tool_result_like, "data", None)
+    if isinstance(data, Mapping) and isinstance(data.get("receipt"), Mapping):
+        return data["receipt"]
+    return {}
+
+
+def assert_host_preserves_receipt(
+    tool_result_like: Any,
+    provider_payload: Mapping[str, Any] | None = None,
+    *,
+    input_schema: Mapping[str, Any] | None = None,
+) -> None:
+    """Assert a Host adapter result still exposes the receipt a provider preview returned.
+
+    ``provider_payload`` is the exact preview payload a conformance vector produces; when an
+    ``input_schema`` is also given, only the fields it binds are required. Without a schema every
+    non-empty field of the provider receipt is required. ``tool_result_like`` may be a mapping or
+    an object with a ``receipt`` attribute or a ``data`` mapping (the Host ``ToolResult`` shape).
+    No Host import is used.
+    """
+    provider_receipt = _preview_receipt(provider_payload) or {}
+    if input_schema is not None:
+        expected = required_receipt_fields(input_schema)
+    elif provider_payload is not None:
+        if not provider_receipt:
+            raise ReceiptBindingError(
+                context="host adapter",
+                reason="the provider payload has no receipt to preserve",
+            )
+        expected = list(provider_receipt)
+    else:
+        raise ValueError(
+            "assert_host_preserves_receipt needs a provider payload or an input schema"
+        )
+    host_receipt = _host_receipt(tool_result_like)
+    missing: list[str] = []
+    empty: list[str] = []
+    altered: list[str] = []
+    for field in expected:
+        if field not in host_receipt:
+            missing.append(field)
+        elif _is_unset(host_receipt[field]):
+            empty.append(field)
+        elif field in provider_receipt and host_receipt[field] != provider_receipt[field]:
+            altered.append(field)
+    if missing or empty or altered:
+        raise ReceiptBindingError(
+            missing,
+            empty,
+            altered,
+            context="host adapter",
+        )
 
 
 def _contains(prepared: Any, explicit: Any) -> bool:
@@ -159,5 +451,80 @@ PREVIEW_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
         "requested": {"recipient": "Ana", "preview_only": True},
         "snapshot": {"recipient": "Ana", "preview_only": False},
         "violations": ["snapshot_is_not_a_preview:preview_only"],
+    },
+)
+
+_RECEIPT_SCHEMA = {
+    "properties": {
+        "preview_only": {"type": "boolean"},
+        "expected_state_fingerprint": {
+            "type": "string",
+            HOST_CONTROL_SCHEMA_KEY: "prepared_action.state_fingerprint",
+        },
+        "expected_normalized_effect_fingerprint": {
+            "type": "string",
+            HOST_CONTROL_SCHEMA_KEY: "prepared_action.normalized_effect_fingerprint",
+        },
+    },
+    "metadata": {
+        "host_control_bindings": {
+            "expected_state_fingerprint": "prepared_action.state_fingerprint",
+            "expected_normalized_effect_fingerprint": (
+                "prepared_action.normalized_effect_fingerprint"
+            ),
+        }
+    },
+}
+
+#: Shared receipt cases: ``violations`` is the exact result of ``check_receipt_bindings``.
+RECEIPT_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "host_control_receipt_present",
+        "schema": _RECEIPT_SCHEMA,
+        "snapshot": {
+            "preview_only": True,
+            "receipt": {
+                "state_fingerprint": "state-abc",
+                "normalized_effect_fingerprint": "effect-xyz",
+            },
+        },
+        "violations": [],
+    },
+    {
+        "name": "host_control_receipt_absent",
+        "schema": _RECEIPT_SCHEMA,
+        "snapshot": {"preview_only": True},
+        "violations": [
+            "missing_receipt_field:state_fingerprint",
+            "missing_receipt_field:normalized_effect_fingerprint",
+        ],
+    },
+    {
+        "name": "host_control_receipt_field_empty",
+        "schema": _RECEIPT_SCHEMA,
+        "snapshot": {
+            "preview_only": True,
+            "receipt": {
+                "state_fingerprint": "",
+                "normalized_effect_fingerprint": "   ",
+            },
+        },
+        "violations": [
+            "empty_receipt_field:state_fingerprint",
+            "empty_receipt_field:normalized_effect_fingerprint",
+        ],
+    },
+    {
+        "name": "host_control_metadata_binding_alone_is_enough",
+        "schema": {
+            "properties": {"preview_only": {"type": "boolean"}},
+            "metadata": {
+                "host_control_bindings": {
+                    "expected_state_fingerprint": "prepared_action.state_fingerprint"
+                }
+            },
+        },
+        "snapshot": {"preview_only": True, "receipt": {"state_fingerprint": "state-abc"}},
+        "violations": [],
     },
 )

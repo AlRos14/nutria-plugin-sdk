@@ -15,9 +15,13 @@ Signing:
     generate_keypair, sign_manifest, verify_manifest, SignatureStatus
 """
 
-__version__ = "0.6.3"
+import tomllib
+from importlib.metadata import PackageNotFoundError, version as _distribution_version
+from pathlib import Path
 
 from .capabilities import (
+    AUDIENCE_VOCABULARY,
+    PRIVATE_OUTPUT_CLASSES,
     CapabilityDescriptor,
     CapabilityEffect,
     CapabilityExposure,
@@ -50,8 +54,19 @@ from .ownership import (
     ownership_from_event_payload,
 )
 from .prepared_preview import (
+    HOST_CONTROL_RECEIPT_FIELDS,
     PREVIEW_CONFORMANCE_VECTORS,
+    RECEIPT_CONFORMANCE_VECTORS,
+    PluginReceipt,
+    ReceiptBindingError,
+    assert_host_preserves_receipt,
+    assert_receipt_bindings,
+    assert_server_receipt_bindings,
     check_prepared_preview,
+    check_receipt_bindings,
+    host_controlled_tools,
+    receipt_field_for_control,
+    required_receipt_fields,
 )
 from .domains import CapabilityDomain, CAPABILITY_DOMAIN_IDS, DOMAIN_LABELS
 from .hierarchy import (
@@ -73,7 +88,6 @@ from .manifest import (
     PluginAdminFlowPlacement,
     PluginManifest,
     PluginPaths,
-    PreparationToolContract,
     ReviewableActionContract,
     ReviewableActionField,
     ReviewableActionMode,
@@ -93,6 +107,37 @@ from .mcp_results import (
 )
 from .operation_facts import OPERATION_FACTS_KEY, OperationFacts, TargetFact, extract_operation_facts
 from .skills import SkillFrontmatter, parse_skill_frontmatter
+
+_FALLBACK_VERSION = "0.8.0"
+
+
+def _source_checkout_version() -> str | None:
+    """Read the adjacent pyproject.toml when this module is imported from a source tree."""
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if not pyproject.is_file():
+        return None
+    try:
+        project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project") or {}
+    except (OSError, ValueError, tomllib.TOMLDecodeError):
+        return None
+    value = str(project.get("version") or "").strip()
+    return value or None
+
+
+def _distribution_version_fallback() -> str:
+    try:
+        return _distribution_version("nutria-plugin")
+    except PackageNotFoundError:
+        return _FALLBACK_VERSION
+
+
+def _resolve_version() -> str:
+    # A source checkout is authoritative: an unrelated installed distribution (for example a
+    # host venv's older SDK) must not make this tree report a different version.
+    return _source_checkout_version() or _distribution_version_fallback()
+
+
+__version__ = _resolve_version()
 
 __all__ = [
     "__version__",
@@ -123,7 +168,8 @@ __all__ = [
     "ReviewableActionContract",
     "ReviewableActionMode",
     "ReviewableActionField",
-    "PreparationToolContract",
+    "AUDIENCE_VOCABULARY",
+    "PRIVATE_OUTPUT_CLASSES",
     "CapabilityDescriptor",
     "CapabilityEffect",
     "CapabilityExposure",
@@ -167,7 +213,18 @@ __all__ = [
     "MCPResultContractError",
     # Prepared-preview conformance
     "PREVIEW_CONFORMANCE_VECTORS",
+    "RECEIPT_CONFORMANCE_VECTORS",
+    "HOST_CONTROL_RECEIPT_FIELDS",
+    "PluginReceipt",
+    "ReceiptBindingError",
+    "receipt_field_for_control",
+    "required_receipt_fields",
     "check_prepared_preview",
+    "check_receipt_bindings",
+    "assert_receipt_bindings",
+    "assert_server_receipt_bindings",
+    "host_controlled_tools",
+    "assert_host_preserves_receipt",
     "normalize_mcp_result",
     "project_result_path",
     "validate_capability_result",

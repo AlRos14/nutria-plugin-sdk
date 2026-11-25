@@ -93,26 +93,6 @@ class ReviewableActionField(str, Enum):
     MODE = "mode"
 
 
-class PreparationToolContract(BaseModel):
-    """Optional pure adapter used to resolve a reply envelope.
-
-    Preparation may read a connector and return structured provenance, but it
-    can never persist a draft or perform an external write.
-    """
-
-    name: str = Field(..., pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,127}$")
-    external_write: bool = False
-    side_effect: str = Field(default="read", pattern=r"^(read|pure|none)$")
-
-    model_config = {"extra": "forbid"}
-
-    @model_validator(mode="after")
-    def _must_be_pure(self) -> "PreparationToolContract":
-        if self.external_write:
-            raise ValueError("preparation tools must be pure/read-only and cannot write externally")
-        return self
-
-
 class ReviewableActionContract(BaseModel):
     """Contract between ChatBotNutralia's draft store and a plugin delivery tool."""
 

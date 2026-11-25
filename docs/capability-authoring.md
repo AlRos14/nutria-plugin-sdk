@@ -103,6 +103,8 @@ implementation.
 
 Schema extension keys the host understands on a tool argument: `x-nutria-host-control` (the host
 supplies the value, for example a state fingerprint). Anything else under `x-nutria-` is host-private.
+A tool with a host-control argument must also return the matching fingerprint in its preview's
+top-level `receipt`; see `reviewable-actions.md` and `assert_receipt_bindings`.
 
 ## 6. Hierarchical attribute operations
 
