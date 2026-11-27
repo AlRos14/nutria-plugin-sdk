@@ -1,0 +1,853 @@
+# Plugin authoring guide
+
+**Last verified against SDK 0.8.0** (manifest schema `6.0`).
+
+This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
+bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
+[plugins-inventory.md](plugins-inventory.md).
+
+## How to read citations
+
+| Citation | Repository |
+|---|---|
+| `src/nutria_plugin/…`, `docs/…`, `tests/…` (no prefix) | this SDK; checked by `tests/test_authoring_guide_drift.py` |
+| `Host:path` | ChatBotNutralia (`/home/alejandro/Proyectos/ChatBotNutralia`), read-only for plugin work |
+| `MRW:path` | `mrw-shipping-plugin` at 0.8.9-beta, branch `fix/n-confirm-receipt`, checked out at `/home/alejandro/Proyectos/_worktrees/mrw-n` (the main checkout is older) |
+| `plugin:path` | a file inside your own plugin repository |
+
+`Host:` and `MRW:` citations are **not** checked by any test. They were read on 2026-11-27 (Host at commit
+`107590dd`). Re-open the file before relying on a detail.
+
+When this guide and another document disagree, the code wins. Known disagreements are listed in
+[section 15](#15-documents-that-disagree-with-the-code).
+
+## 1. What a plugin is
+
+(`Host:docs/adr/0001-agent-world-host-provider.md`, `Host:docs/adr/0018-host-check-budget.md`,
+`Host:AGENTS.md` "Agent / Host Boundary")
+
+| Role | Owns | Does not |
+|---|---|---|
+| Agent | language, intent, meaning, capability choice, whether a goal is done | execute effects outside the contract |
+| Host | identity, authority, exact bindings, approval, prepared actions, idempotency keys, receipt classification | interpret prose, name vendors, contain plugin-specific code |
+| Plugin (provider) | authoritative reads, pure previews, exact execution, facts about what the provider did | decide intent, approve, say "completed", keep drafts |
+| SDK | the contracts both sides share | run anything |
+
+A plugin is a ZIP: a manifest (`plugin.json`), connections, optional MCP server code, skills, context
+documents, settings schema and admin assets. The Host loads the manifest, starts the packaged server and
+projects its tools to agents. If your plugin needs the Host to learn something about your vendor, the
+design is wrong: express it in the contract, or change the SDK first and the Host second
+(`Host:docs/PLUGIN_WORLD_PROVIDERS.md`).
+
+## 2. Repository layout and manifest
+
+### 2.1 Layout
+
+Follow `MRW:` (the most recent plugin). `nutria-plugin new <id>` creates a starting scaffold
+(`src/nutria_plugin/packaging.py::scaffold_plugin`); it declares `declarative_api` and ships no
+connection file, so for an MCP plugin change `runtime_types` and add the files below.
+
+| Path | Content | In the ZIP |
+|---|---|---|
+| `plugin:plugin.json` | manifest | yes |
+| `plugin:connections/<id>.json` | one connection | yes |
+| `plugin:mcp_server/server.py` | stdio MCP server, `.py` files only | yes |
+| `plugin:skills/<name>/SKILL.md` | domain guidance | yes |
+| `plugin:context_docs/*.md` | domain documents | yes |
+| `plugin:settings.schema.json` | non-secret settings (root `type: object`) | yes |
+| `plugin:hooks/hooks.json` | `{"hooks": []}` unless needed | yes |
+| `plugin:assets/` | images and declared admin JSON | yes |
+| `plugin:README.md`, `plugin:CHANGELOG.md`, `LICENSE` | | yes |
+| `plugin:tests/`, `plugin:docs/`, `.github/` | developer only | no |
+| `plugin:pyproject.toml`, `plugin:uv.lock` | developer only | no |
+
+**The Host is stricter than the SDK** (`Host:src/personas/plugins/bundle.py`):
+
+- The only root files accepted are `plugin.json`, `README.*`, `LICENSE*`, `CHANGELOG*` and the settings
+  schema. The SDK packs any other allowed-extension root file (for example `AGENTS.md` or a
+  `shipping-source.json`) and the Host then rejects the ZIP with `Unexpected root file`. Keep such files
+  under `plugin:docs/` or remove them before packing.
+- `specs/` accepts json/yaml/xml/wsdl; `assets/` accepts images plus declared admin schemas;
+  `mcp_server/` accepts `.py` only and only for `remote_mcp` plugins; `context_docs/` accepts `.md` only.
+- Skill directory name must equal the skill `name`. Capability IDs a skill requires from your own
+  namespace (the first id segment) must be ones your manifest exposes to the model; for a model-exposed `external_write` the ID to require is
+  `<capability id>.prepare`.
+
+### 2.2 Manifest top level
+
+`src/nutria_plugin/manifest.py::PluginManifest`. Unknown fields are rejected.
+
+| Field | Notes |
+|---|---|
+| `manifest.schema_version` | literal `"6.0"` |
+| `manifest.id` | `^[a-z][a-z0-9\-]*$`, max 64 |
+| `manifest.name`, `manifest.description`, `manifest.author` | required text |
+| `manifest.version` | semantic version, e.g. `0.1.0` or `0.1.0-beta` |
+| `manifest.runtime_types` | `remote_mcp`, `declarative_api`, `openapi_bridge`, `soap_bridge` |
+| `manifest.default_scope` | `platform`, `store` (default), `persona` |
+| `manifest.paths` | override component directories; leave the defaults |
+| `manifest.required_secrets`, `manifest.optional_secrets` | secret **names** only |
+| `manifest.remote_endpoints` | absolute http(s) URLs; private/loopback IP literals rejected |
+| `manifest.capabilities` | at least one, section 4 |
+| `manifest.world_providers` | at least one, section 4.6 |
+| `manifest.tags` | free strings |
+| `manifest.reviewable_actions` | customer-message style delivery, section 5.7 |
+| `manifest.admin_extensions`, `manifest.admin_flows` | section 9 |
+| `manifest.mcp_server_entry` | informational; the Host launches the file named by the connection endpoint |
+| `manifest.homepage`, `manifest.license` | optional |
+| `manifest.signature` | written by signing, section 11 |
+
+### 2.3 A complete minimal manifest (read + effect)
+
+This block is validated by the drift test, so it stays valid for the current SDK.
+
+<!-- validate: manifest -->
+```json
+{
+  "schema_version": "6.0",
+  "id": "acme-notes",
+  "name": "Acme Notes",
+  "version": "0.1.0",
+  "description": "Reads and creates notes in Acme.",
+  "author": "Nutria",
+  "runtime_types": ["remote_mcp"],
+  "mcp_server_entry": "server.py",
+  "required_secrets": ["ACME_API_KEY"],
+  "remote_endpoints": ["https://api.acme.example"],
+  "capabilities": [
+    {
+      "id": "acme.notes.read",
+      "title": "Read one note",
+      "description": "Read one note by its Acme identifier.",
+      "domains": ["external"],
+      "effect": "read",
+      "effect_scope": "world",
+      "tool": "get_note",
+      "connection_id": "acme",
+      "requirements": {"authority": "read", "audience": ["private_internal", "team_internal"]},
+      "exposure": "model",
+      "inputs": [
+        {"kind": "value", "semantic_field": "note_id", "argument_name": "note_id", "required": true,
+         "data_class": "operational_identifier", "accepted_origins": ["current_user", "world_resource"]}
+      ],
+      "produces": [
+        {"result_path": ".note", "resource_type": "acme.note", "output_name": "note",
+         "data_class": "personal_content"}
+      ]
+    },
+    {
+      "id": "acme.notes.create",
+      "title": "Create a note",
+      "description": "Preview one note, then create it exactly once after authorization.",
+      "domains": ["external"],
+      "effect": "external_write",
+      "effect_scope": "world",
+      "tool": "create_note",
+      "connection_id": "acme",
+      "requirements": {"authority": "write_external", "audience": ["private_internal", "team_internal"]},
+      "exposure": "model",
+      "prepared_action": {"preview_argument": "preview_only", "preview_value": true,
+                          "execute_value": false, "ttl_seconds": 900},
+      "idempotency": {"argument_name": "idempotency_key", "required_for_execution": true},
+      "completion": {"evidence": "declared", "receipts": ["acme.note.created"],
+                     "basis": "confirmed_mutation", "targets": "single"},
+      "inputs": [
+        {"kind": "value", "semantic_field": "text", "argument_name": "text", "required": true,
+         "data_class": "personal_content", "accepted_origins": ["current_user", "world_resource"]}
+      ],
+      "produces": [
+        {"result_path": ".note", "resource_type": "acme.note", "output_name": "note",
+         "data_class": "personal_content"}
+      ]
+    }
+  ],
+  "world_providers": [
+    {
+      "id": "acme",
+      "title": "Acme",
+      "description": "Authoritative Acme notes.",
+      "connection_id": "acme",
+      "resource_types": [
+        {"id": "acme.note", "title": "Note", "description": "One Acme note.",
+         "identity_fields": ["id"], "inspect_capability": "acme.notes.read"}
+      ]
+    }
+  ]
+}
+```
+
+## 3. Connections, secrets and settings
+
+### 3.1 Connection files
+
+The **Host** model is the one that counts: `Host:src/personas/skills/connections.py` (`SkillConnection`,
+unknown keys rejected). The SDK does not validate connection files.
+
+MCP plugin (what MRW, email, WhatsApp and Trello use, `MRW:connections/mrw.json`):
+
+```json
+{
+  "id": "acme",
+  "type": "mcp",
+  "name": "Acme",
+  "description": "Acme notes through the packaged MCP server.",
+  "endpoint": "stdio://server.py",
+  "auth": {"type": "none"},
+  "tools": []
+}
+```
+
+| Fact | Detail |
+|---|---|
+| `id` | `^[a-z][a-z0-9\-]*$` (no underscores). It must equal the `connection_id` in the manifest and is global across plugins: pick a vendor-specific id |
+| `type` | `mcp`, `api`, `soap` |
+| `endpoint` | `stdio://<file in mcp_server/>` for packaged servers; an http(s) URL for an already running MCP server |
+| Tool names seen by agents | `conn_<connection id>__<tool>` (`Host:src/personas/skills/connections.py` `parse_connection_tool_name`) |
+| `timeout_seconds` | default 30; a stdio tool call is cut at four times this value (`Host:src/ai/tools/mcp/stdio_client.py`) |
+| `auth.type` (non-stdio) | `none`, `api_key`, `bearer`, `basic`, `woo_mcp`, `custom_header`, with `env_var` style keys |
+
+Non-MCP runtimes: for `openapi_bridge` and `soap_bridge` the Host generates connections from `specs/`
+(`Host:src/personas/plugins/openapi_bridge.py`, `Host:src/personas/plugins/soap_bridge.py`); the
+generated id is `<plugin dir>--<spec stem>`. No production plugin uses them. **Build an MCP plugin
+unless the brief says otherwise**: only your own code can produce previews, fingerprints and facts.
+
+### 3.2 Secrets and settings
+
+(`Host:src/personas/plugins/runtime_env.py`, `Host:src/personas/plugins/secret_cache.py`)
+
+- The server is launched as a subprocess with the Host's Python. Each declared secret arrives as an
+  environment variable with the same name. Values are stored encrypted by the Host (admin API, secrets
+  endpoint in `Host:src/api/routers/admin_plugins.py`), with the Host environment as fallback.
+- A missing `required_secrets` value forces the plugin disabled at install and blocks enabling.
+- Non-secret settings arrive as one JSON string in `NUTRIA_PLUGIN_SETTINGS_JSON`
+  (schema: `plugin:settings.schema.json`; extension keys `x-nutria-store-scoped`,
+  `x-nutria-store-default-key`, see `docs/manifest.md`).
+- Logs go under `NUTRIA_PLUGIN_LOG_DIR`. Local state goes under `plugin:mcp_server/.state/`; hidden
+  paths survive a reinstall with replace.
+- The subprocess inherits the whole Host environment. Read only your declared names. Do not import Host
+  modules.
+- Secret names are global as environment fallbacks: prefix them with the vendor (`ACME_API_KEY`).
+- Never put a secret value in the manifest, a connection, a skill, a fixture, a log line, an error
+  string or a tool result (`docs/security.md`).
+
+### 3.3 Dependencies
+
+The ZIP installs nothing. Imports must resolve in the Host environment (`Host:pyproject.toml`
+dependencies include `httpx`, `lxml`, `pydantic`, `mcp`, `pyyaml`, `requests`, `cryptography`,
+`nutria-plugin`). `zeep` is **not** there, whatever `docs/security.md` says. A new dependency is a Host
+change and needs the owner.
+
+## 4. Capabilities
+
+`src/nutria_plugin/capabilities.py::CapabilityDescriptor`. Full authoring rules:
+`docs/capability-authoring.md`.
+
+### 4.1 Fields
+
+| Field | Notes |
+|---|---|
+| `capability.id` | stable dotted id, `<vendor>.<resource>.<verb>` |
+| `capability.title`, `capability.description` | what it does, in business terms |
+| `capability.domains` | closed list: `products`, `orders`, `whatsapp`, `email`, `mrw`, `trello`, `tasks`, `external` (`src/nutria_plugin/domains.py`). A new domain is an SDK release plus a Host upgrade |
+| `capability.effect` | `read`, `write`, `external_write` |
+| `capability.effect_scope` | `agent_local`, `internal_state`, `lifecycle`, `world` |
+| `capability.tool` | exact MCP tool name |
+| `capability.connection_id` | connection id; needs a world provider with the same one |
+| `capability.consumes` | resource interfaces consumed (`name`, `resource_type`) |
+| `capability.produces` | outputs: `result_path`, `resource_type`, `output_name`, `many`, `data_class` |
+| `capability.inputs` | section 4.3 |
+| `capability.requirements` | `authority` (`read`, `write_internal`, `write_external`), `audience`, `task_context` (`optional` default, `required`, `forbidden`) |
+| `capability.exposure` | `model`, `host`, `admin` |
+| `capability.non_callable_reason` | required for `host`/`admin`, forbidden for `model`: `code`, `safe_summary` |
+| `capability.prepared_action` | `preview_argument`, `preview_value`, `execute_value`, `ttl_seconds` (60–86400) |
+| `capability.idempotency` | `argument_name`, `required_for_execution` |
+| `capability.provider_default_arguments` | optional inputs the provider fills itself |
+| `capability.completion` | `evidence`, `receipts`, `basis`, `targets` |
+| `capability.hierarchical_attributes` | parent/children writes: `attribute`, `scopes` (`self`, `selected_children`, `all_children`) |
+| `capability.reviewable_action_id` | only on the delivery capability of a reviewable action |
+
+### 4.2 Read or effect
+
+| You are doing | Declare |
+|---|---|
+| Observing the vendor | `effect: read`, `effect_scope: world`, no `completion`, `produces` required if model-exposed |
+| Changing only plugin-local records (labels, filters) | `effect: write`, `effect_scope: internal_state`, `completion` |
+| Changing the vendor or reaching a person | `effect: external_write`, `effect_scope: world`, and when model-exposed: `prepared_action` + `idempotency.required_for_execution` + `completion.evidence: declared` |
+| Irreversible/maintenance operation no agent should choose | `exposure: host` or `admin` with `non_callable_reason`; check that something can actually invoke it (reviewable action or admin flow) |
+
+`completion.basis` values: `provider_outcome` (the provider's own success is the terminal fact),
+`confirmed_mutation`, `verified_readback` (you read the target back and compared), 
+`delivery_confirmation` (acceptance is not delivery), `prepared_action` (a preview or preparation).
+`completion.targets: all_requested` means one success out of ten is not completion. Choose the strongest
+basis your provider can really satisfy, never a stronger one.
+
+### 4.3 Argument schemas and data classes
+
+Two descriptions must agree: the manifest `inputs` and the schema your server publishes with
+`list_tools`. At install and enable the Host starts the server and compares them
+(`Host:src/personas/plugins/runtime_parity.py`). It fails the package when:
+
+- a public tool has no capability, or a capability tool is missing;
+- a declared input is not in the runtime schema, or `required: true` is not required at runtime;
+- the preview argument is missing or **not required**;
+- the idempotency argument or a provider default argument is missing;
+- a model-exposed write has a runtime argument that is neither a declared input nor a control argument.
+
+Input fields:
+
+| Field | Notes |
+|---|---|
+| `input.kind` | `value` or `resource` (a resource needs `resource_type` and accepts `world_resource`) |
+| `input.semantic_field` | stable meaning; unique per capability |
+| `input.argument_name` | the tool argument |
+| `input.resource_type` | only for `resource` |
+| `input.required` | default true |
+| `input.data_class` | see below |
+| `input.requires_provenance` | value inputs that must be grounded |
+| `input.accepted_origins` | `current_user`, `world_resource` |
+| `input.scope` | only `conversation_contact`, section 7 |
+
+`data_class` values: `non_personal`, `business_resource_identifier`, `operational_identifier`,
+`personal_identifier`, `personal_content`, `special_category`. The Host restores protected personal
+values only into inputs declared as personal. An undeclared filter reaches your provider as a
+placeholder such as `<EMAIL:1>` and silently returns nothing (email 0.9.2, WhatsApp 0.4.9). **Declare
+every business argument, reads included.**
+
+Argument design:
+
+- One argument, one meaning, business names (`list_id`), never wire names (`idList`).
+- Describe each argument in the schema (`Field(description=…)`): that text is what the agent reads.
+- Models send `""`, `null` and `[]` for optional arguments. Accept them and treat them consistently.
+- Controls are the preview argument, the idempotency argument and arguments marked
+  `x-nutria-host-control`. The Host hides the last two from the model. Do not invent other
+  `x-nutria-` keys.
+- `output.result_path` (`.items`, `.shipment`) must exist in every successful result; `output.many`
+  requires a list; produced objects must contain the provider's `identity_fields`. Output fields:
+  `output.result_path`, `output.resource_type`, `output.output_name`, `output.many`,
+  `output.data_class`.
+
+### 4.4 Reads
+
+Reads are authoritative provider reads: bounded, paginated, with truncation stated explicitly (`MRW:`
+`find_shipments` reports a truncation warning). A failed read raises or returns an error; it never
+returns an empty list that means "I could not look".
+
+### 4.5 Skills and context documents
+
+`docs/skill-format.md`, `src/nutria_plugin/skills.py::SkillFrontmatter`. Frontmatter keys: `name`,
+`display_name`, `version`, `description`, `always_active`, `capabilities_required`, `provider_ids`,
+`connection_id`, `requires_verified_connection`, `fresh_source_capabilities`, `metadata`. No `triggers`.
+Skills teach the vendor domain; they do not describe approvals, receipts or execution helpers. Context
+documents carry frontmatter such as `loading: domain` and `domains` (`MRW:context_docs/mrw-shipping-guide.md`).
+
+### 4.6 World providers
+
+`provider.id`, `provider.title`, `provider.description`, `provider.connection_id`,
+`provider.health_capability`, `provider.resource_types`. Each resource type:
+`resource_type.id` (namespaced, e.g. `acme.note`), `resource_type.title`, `resource_type.description`,
+`resource_type.identity_fields`, `resource_type.version_field`, `resource_type.search_capability`,
+`resource_type.inspect_capability`, `resource_type.ttl_seconds`, `resource_type.projections`. Every
+`resource_type` produced by a capability must be declared by the provider of its connection (except
+`task`, `artifact`, `prepared_action`).
+
+## 5. Preview → approval → execute → receipt
+
+(`Host:docs/adr/0005-prepared-action-exact-effect.md`, `Host:src/ai/tools/prepared_actions.py`,
+`Host:src/ai/tools/mcp/handler.py`, `Host:src/ai/tools/provider_dispatch.py`,
+`Host:src/agent_world/receipt_classifier.py`)
+
+```text
+agent calls tool, preview_only=true  ──►  plugin resolves exact targets, mutates nothing
+plugin returns prepared_action + receipt + operation_facts(no effect)
+Host checks the preview, freezes it encrypted, shows it (PreparedAction, TTL)
+authorized human or operator grant approves the exact action
+Host calls the same tool: frozen arguments, preview_only=false, idempotency_key, host controls
+plugin re-checks state, executes once, returns operation_facts
+Host classifies: completed / partial / accepted / uncertain / failed
+```
+
+### 5.1 Preview result
+
+The SDK checks the arguments; the **envelope** is read by the Host:
+
+```json
+{
+  "summary": "Exact preview; nothing has been created.",
+  "note": null,
+  "prepared_action": {
+    "summary": "Create one note with this exact text.",
+    "arguments": {"text": "Hello", "preview_only": true}
+  },
+  "receipt": {"state_fingerprint": "…", "normalized_effect_fingerprint": "…"},
+  "operation_facts": {"provider_outcome": "not_applicable", "mutation": "none",
+                      "verification": "not_required", "receipt_kinds": []}
+}
+```
+
+`prepared_action.arguments` and a non-empty `prepared_action.summary` are mandatory. The Host rejects a
+preview (`PreparedPreviewContractError`) when the snapshot is not a preview, has an undeclared argument,
+omits a required one, omits or changes a value the caller supplied, or lacks a bound receipt field.
+
+Rules for `arguments` (`src/nutria_plugin/prepared_preview.py::check_prepared_preview`):
+
+- it is the **re-executable call of the tool**, not the vendor request;
+- every key is a declared tool argument; every required argument is present;
+- every supplied argument is echoed with the same value, including `""`, `null` and `[]`;
+- you may add subfields or resolved values for arguments the caller did not supply;
+- a default you fill into a supplied-empty argument must be named in
+  `capability.provider_default_arguments`.
+
+The arguments are also what the approver reads (the Host renders them), so freeze every value that
+changes the effect: exact IDs, amounts, dates, addresses. Never resolve targets by name at execution.
+Do not return a null object under a declared `result_path` to a test that calls
+`validate_capability_result`: check previews with `validate_operation_facts`.
+
+A new preview of the same tool in the same conversation (and Task and agent) **supersedes** the previous
+pending one. If an agent must approve several targets together, offer one batch capability that freezes
+all of them, with `completion.targets: all_requested`.
+
+### 5.2 State binding (host controls)
+
+Use it whenever the provider state or your configuration can change between preview and execution.
+
+1. Add arguments marked with schema key `x-nutria-host-control` and value
+   `prepared_action.state_fingerprint` or `prepared_action.normalized_effect_fingerprint`.
+2. Return the matching `receipt.state_fingerprint` /
+   `receipt.normalized_effect_fingerprint` at the **top level** of the preview
+   (`PluginReceipt`).
+3. On execution recompute both and refuse **before any mutation** if either differs.
+
+Declaring the marker without returning the receipt makes the Host refuse every preview
+(`MRW:` 0.8.9-beta fixed exactly this). The Host never sends these arguments through the model.
+
+### 5.3 Approval and execution
+
+- Approval, identity, authority and expiry are the Host's. The plugin has no approval flag, no draft
+  table, no "confirmed by user" argument.
+- The Host runs the frozen arguments with `preview_argument = execute_value`, injects the
+  `idempotency_key` (value `prepared:<action id>`) and the host controls.
+- Refuse execution without an idempotency key.
+- A consumed action cannot be executed again (`PREPARED_ACTION_ALREADY_CONSUMED`); a changed tool schema
+  invalidates pending previews (`PREVIEW_SCHEMA_CHANGED`), so avoid schema churn in a release.
+
+### 5.4 Execution result: operation facts
+
+Return facts under `operation_facts` in the structured result
+(`src/nutria_plugin/operation_facts.py::OperationFacts`):
+
+| Field | Values |
+|---|---|
+| `facts.provider_outcome` | `accepted`, `succeeded`, `failed`, `unknown`, `not_applicable` |
+| `facts.mutation` | `none`, `confirmed`, `uncertain` |
+| `facts.verification` | `not_required`, `verified`, `mismatch`, `pending`, `unavailable` |
+| `facts.targets` | list of `target_ref`, `outcome` (`succeeded`, `failed`, `unknown`, `skipped`), `verified_fields`, `mismatched_fields`, `missing_effects`, `effective_values`, `provider_representation` |
+| `facts.partial` | needs at least two targets |
+| `facts.phase` | `single`, `accepted`, `delivered` |
+| `facts.receipt_kinds` | exactly the declared receipts, only on a confirmed mutation |
+| `facts.provider_receipt` | provider identifiers (waybill, message id) |
+| `facts.reconciliation_ref` | how to look the operation up again |
+| `facts.prepared_action_id`, `facts.interaction_ref` | Host lineage; plugins leave them unset |
+
+### 5.5 How the Host classifies
+
+`Host:src/agent_world/receipt_classifier.py` (`classify_receipt`), evaluated in this order:
+
+| Condition | Receipt state |
+|---|---|
+| read capability | `observed`, or `failed` if the call failed |
+| a target has `missing_effects`, or targets mix success and non-success | `partial` |
+| `mutation: uncertain` (even if the call failed) | `uncertain` |
+| call failed (MCP error, or `"ok": false`) | `failed` |
+| `completion.evidence: none` | `not_applicable` |
+| `completion.basis: prepared_action` | `prepared` |
+| no `operation_facts` | `uncertain` |
+| outcome `failed`/`not_applicable` and `mutation: none` | `failed` |
+| outcome `unknown` | `uncertain` |
+| `targets: all_requested` and not every target succeeded | `uncertain` |
+| outcome `accepted`, or delivery basis in phase `accepted` | `accepted` |
+| mutation not `confirmed` | `uncertain` |
+| `verified_readback` without `verification: verified` | `uncertain` |
+| `delivery_confirmation` without phase `delivered` | `accepted` |
+| a declared receipt missing | `uncertain` |
+| otherwise | `completed` |
+
+Consequences you must design for:
+
+- A malformed `operation_facts` object is recorded as an uncertain effect.
+- `"ok": false` or a raised tool error with no facts means **failed**: the agent may reasonably try
+  again. So after the effect request may have left your process, **never raise and never return a bare
+  error string**: return facts with `provider_outcome: unknown`, `mutation: uncertain`.
+- `"ok": false` together with a confirmed mutation is classified `failed`. Do not combine them.
+- Success with no facts on a write is `uncertain` (`DECLARED_COMPLETION_NOT_PROVEN`,
+  `reconcile_only`), and the Host blocks further writes in that turn until reconciled.
+
+### 5.6 Facts to return, by situation
+
+| Situation | provider_outcome | mutation | Extra |
+|---|---|---|---|
+| Preview | `not_applicable` | `none` | |
+| Refused before sending (validation, stale fingerprint) | `failed` | `none` | or raise a tool error: nothing was sent |
+| Provider definitely rejected | `failed` | `none` | |
+| Provider succeeded | `succeeded` | `confirmed` | all declared receipts, `provider_receipt` |
+| Succeeded and read back | `succeeded` | `confirmed` | `verification: verified`, `verified_fields` |
+| Read back differs from the intended effect | `succeeded` | `uncertain` | `verification: mismatch`, `mismatched_fields`, no receipt kinds, `reconciliation_ref` |
+| First step done, second unproven | `succeeded` | `uncertain` | target `missing_effects`, `reconciliation_ref` (`MRW:` `create_and_confirm_shipment`) |
+| Queued by provider | `accepted` | `uncertain` or `confirmed` | `phase: accepted` |
+| Timeout, 5xx, broken connection after send | `unknown` | `uncertain` | `reconciliation_ref` |
+
+`validate_operation_facts(capability, facts)` (`src/nutria_plugin/mcp_results.py`) checks facts against
+the declared contract: no undeclared receipts; a confirmed mutation carries every declared receipt;
+`verified_readback` needs `verification: verified`; `delivery_confirmation` needs phase `delivered`;
+reads report neither receipts nor mutations.
+
+### 5.7 Reviewable actions (messages to people)
+
+`docs/reviewable-actions.md`, `src/nutria_plugin/manifest.py::ReviewableActionContract`. The Host owns
+the draft, revisions, approval and the generic `prepare_customer_message` /
+`send_customer_message` tools. The plugin offers a pure preparation capability (optional, for replies)
+and one **host-only** `external_write` delivery capability. Fields: `reviewable_action.id`,
+`reviewable_action.kind`, `reviewable_action.channel`, `reviewable_action.modes` (`new`, `reply`),
+`reviewable_action.connection_id`, `reviewable_action.execute_capability`,
+`reviewable_action.prepare_capability`, `reviewable_action.argument_map`,
+`reviewable_action.required_fields`, `reviewable_action.editable_fields`,
+`reviewable_action.immutable_fields`. Semantic fields (`ReviewableActionField`): `recipient`, `body`,
+`subject`, `html_body`, `reply_target`, `source_ref`, `order_id`, `audit_context`, `idempotency_key`,
+`source_fingerprint`, `thread_id`, `channel`, `mode`. `recipient`, `body` and `idempotency_key` are
+mandatory mappings. Use this for any outbound message; do not build a second send path
+(`Host:AGENTS.md`: every outbound message to an outside person goes through the prepared-action path).
+
+## 6. Idempotency and uncertain outcomes
+
+- The Host guarantees one execution per approved action. It cannot know whether your HTTP request
+  reached the vendor. That is your job.
+- Send the key to the provider when it supports one (the MRW gateway takes an `Idempotency-Key`
+  header). When it does not (SAGEC, SMTP), keep a local ledger: claim `(tool, key, request fingerprint)`
+  **atomically before** the effect; same key with a different payload is rejected; a completed key
+  returns the stored facts without resending; an in-flight or unknown key returns uncertain facts
+  (`email` plugin, `_claim_idempotency`). Parameterise every SQL value.
+- Write a client reference derived from the key into the vendor record when possible, so you can find it
+  again.
+- Offer a read capability that reconciles by `reconciliation_ref` (`MRW:`
+  `inspect_gateway_operation`, `reconcile_gateway_operation`). Reconciliation never issues a new write.
+- Retry reads with bounded backoff. Retry an effect only when it is proven not to have been sent
+  (connection refused before the request body) or when the provider's idempotency makes the retry the
+  same operation. Otherwise report uncertain.
+- Give every provider call its own timeout, well below the Host limits (stdio call: four times
+  `timeout_seconds`, 120 s by default; hard cap 300 s). A Host-side stdio timeout may be classified as
+  a plain failure instead of uncertain (read from `Host:src/ai/tools/mcp/stdio_client.py` and
+  `Host:src/ai/tools/mcp/handler.py`; not reproduced), so your server must answer first.
+
+## 7. Audience, scope and conversations
+
+`docs/outside-audience.md`, `src/nutria_plugin/conversation_scope.py`, `docs/conversation-ownership.md`.
+
+Audiences are a closed vocabulary: `public_customer`, `private_internal`, `team_internal`
+(`AUDIENCE_VOCABULARY`). Default to the two internal ones. A `public_customer` capability must:
+
+- be a read;
+- take no `personal_identifier` input except one with `input.scope: conversation_contact`;
+- scope an input if any output is `personal_identifier`, `personal_content` or `special_category`
+  (`PRIVATE_OUTPUT_CLASSES`);
+- **in your code**, return only that contact's data when the argument is given: filter searches, refuse
+  an item fetched by id that belongs to someone else, limit lists.
+
+The Host overwrites the scoped argument with the contact (`apply_conversation_scope`;
+`Host:src/ai/tools/invocation_gate.py`). A capability not offered to the public must not declare the
+scope. A quoted identifier such as a tracking number is not a scope: whoever has it can ask, so return
+only data that is safe for them. Never "solve" access with prose in a skill asking the agent to verify
+identity (`MRW:` 0.8.3 tried; 0.8.9 had to withdraw it).
+
+### Channel plugins (inbound events)
+
+- POST signed events to the Host ingress `/external-channel-events`
+  (`Host:src/api/routers/external_channel_events.py`): headers `X-Nutria-Plugin-Id`,
+  `X-Nutria-Timestamp`, `X-Nutria-Signature` = HMAC-SHA256 of `<timestamp>.<body>` with the secret
+  `NUTRIA_EVENT_WEBHOOK_SECRET`; body fields `store_name`, `channel`, `event_type`, `dedupe_key`,
+  `conversation_id`, `contact_id`, `event_ts`, `payload`; clock skew 300 s.
+- Include `conversation_ownership` (`ConversationOwnership`, `OwnerKind`:
+  `human` > `agent` > `customer_service`) in the payload. Report what you observe; never choose the
+  agent. Refuse delivery into a human-owned locked conversation.
+- `contact_id` is the unit with one owner; outbound recipients use the same form.
+- `dedupe_key` must be stable across restarts and re-polls.
+- The store's `external_channel_wakeups` configuration decides whether anything happens.
+
+## 8. What a plugin must never do
+
+| Never | Why / instead |
+|---|---|
+| Require or add vendor-specific code, names or prose in the Host | `Host:docs/adr/0001-agent-world-host-provider.md`; express it in the contract |
+| Decide for the agent (pick a target by fuzzy name, choose a carrier, infer a quantity, reuse a previous parcel's dimensions) | return candidates, ask for missing facts, reject ambiguity |
+| Retry an effect silently, or chain a compensating effect (auto-cancel after failed confirm) | report partial/uncertain facts |
+| Say "completed" or return a completion receipt flag | report facts; the Host classifies |
+| Mutate anything during a preview | previews are pure reads |
+| Execute something different from the frozen arguments (re-resolve, normalise differently, apply new defaults) | bind with fingerprints and refuse |
+| Keep drafts, approvals or its own write-policy mode | Host-owned |
+| Parse free text to detect success loosely ("no error means done") | require explicit provider evidence; unknown stays unknown (`MRW:` `_cancellation_receipt`) |
+| Report an empty result when the read failed | raise or state the failure |
+| Log or return secrets and unnecessary personal data | classify and minimise |
+| Bundle dependencies, binaries or `requirements.txt` in the ZIP | `docs/security.md` |
+| Import Host modules | use environment, settings JSON and the event ingress (the WhatsApp plugin's Host secret-cache import is a known violation, do not copy it) |
+
+## 9. Admin extensions and flows
+
+`docs/admin-extensions.md`, `docs/admin-flows.md`.
+
+- Extensions (`PluginAdminExtension`: `id`, `title`, `description`, `placement` = `plugins.detail`,
+  `kind` = `table`, `schema_path`; the JSON file declares `"type": "table"`). **The Host only has data
+  providers for `nutria-email` and `nutria-whatsapp-wacli`**
+  (`Host:src/personas/plugins/admin_extensions.py`); a new plugin's table renders no records
+  ("No admin extension data provider available"). Do not add one without a Host change.
+- Flows (`PluginAdminFlow`: same shape, `kind` = `external_auth`; file declares
+  `"type": "external_auth"`, `connection_id`, `actions` with `tool`, `authority` `read` or
+  `write_internal`, `arguments`; `result_mapping`, `terminal_states`, `poll_interval_ms`). These are
+  generic (`Host:src/personas/plugins/admin_flows.py`). Use for pairing/OAuth, never for static secrets
+  or business effects.
+- Operator-editable values belong in the settings schema.
+
+## 10. Testing
+
+The SDK ships contract helpers, **not** a fake provider: you write the fake in your tests.
+
+| Helper | Proves |
+|---|---|
+| `validate_plugin_dir(dir)` | manifest and files are valid |
+| `check_prepared_preview(capability, input_schema, requested, snapshot)` | preview is the exact re-executable call (returns violation codes) |
+| `PREVIEW_CONFORMANCE_VECTORS`, `RECEIPT_CONFORMANCE_VECTORS` | shared cases both sides run |
+| `assert_server_receipt_bindings(tools, previews)` | every host-controlled tool returns its receipt |
+| `assert_receipt_bindings`, `check_receipt_bindings` | one preview |
+| `assert_host_preserves_receipt` | an adapter keeps the receipt |
+| `validate_capability_result(capability, structured_content=…, text_content=…)` | outputs materialise, facts are consistent |
+| `validate_operation_facts(capability, facts)` | facts can satisfy the declared contract |
+| `apply_conversation_scope(capability, arguments, contact)` | the outside-audience rule |
+| `apply_attribute_operation(...)` | oracle for hierarchical writes |
+| `ownership_from_event_payload(payload)` | your event payload is understood |
+
+Required test set (see `MRW:tests/`):
+
+1. Runtime parity: every manifest tool exists in `list_tools`, inputs and required flags match
+   (`email` plugin, `plugin:tests/test_runtime_manifest.py`).
+2. For every prepared capability: preview conformance over realistic argument sets, **plus** a generic
+   loop that sends every optional argument as `""`/`[]` and every nullable one as `null`.
+3. Preview performs zero mutating requests (assert on the fake).
+4. Execution: success, definite rejection, timeout before send, timeout after send, malformed
+   response, partial multi-step, stale fingerprint, missing key, same key twice, same key with another
+   payload. Each asserts facts and request count, and passes `validate_operation_facts`.
+5. Provider parsing with fixtures shaped like **real** responses (anonymised), including negative
+   messages that contain the success words.
+6. Audience: the exact set of public capabilities, and scope enforcement against a second contact.
+7. No secret appears in results or logs.
+
+Fake provider pattern: replace the single transport function of your server
+(`_gateway_request`, `_soap_call_sagec` in `MRW:mcp_server/server.py`) with a recording fake, or inject
+an `httpx` mock transport. Do not strip production fields from fixtures, and do not mock the boundary
+under test (`Host:AGENTS.md` "Tests Must Resemble Production"). Tests are offline.
+
+Server skeleton:
+
+```python
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("Acme")
+
+
+@mcp.tool()
+async def create_note(text: str, *, preview_only: bool, idempotency_key: str = "") -> dict:
+    """Preview or create one note."""
+    if preview_only:
+        summary = "Exact preview; nothing has been created."
+        return {
+            "summary": summary,
+            "note": None,
+            "prepared_action": {
+                "summary": summary,
+                "arguments": {"text": text, "preview_only": True},
+            },
+            "operation_facts": {"provider_outcome": "not_applicable", "mutation": "none"},
+        }
+    if not idempotency_key.strip():
+        raise ValueError("idempotency_key is required for execution")
+    ...  # claim the key, send once, return facts for every outcome
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
+```
+
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.8.0,<0.9`, `pytest`, `pytest-asyncio`,
+`ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
+`MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
+pack).
+
+## 11. Pack, sign, install, live test
+
+### 11.1 CLI
+
+`src/nutria_plugin/cli.py`, `docs/cli.md`. Run with the locked SDK (`uv run nutria-plugin …`), not an old
+global install.
+
+| Command | Use |
+|---|---|
+| `nutria-plugin new <id> --name <name> --dir <dir>` | scaffold |
+| `nutria-plugin validate <dir>` | validate the directory (does not check skills; packing does) |
+| `nutria-plugin pack <dir> --output <zip> --key <pem>` | validate, zip, optionally sign |
+| `nutria-plugin sign <plugin.json> --key <pem>` | sign in place |
+| `nutria-plugin keygen --out <stem>` | ECDSA P-256 key pair |
+| `nutria-plugin migrate <plugin.json>` | 5.0 → 6.0 manifest, prints review items |
+
+Pack to a path outside the source tree: root-level ZIPs are skipped, but a ZIP left in any
+subdirectory (including `dist/`) fails the next pack. Signing with `pack --key` rewrites `plugin.json`. Never commit `*.pem`.
+
+### 11.2 Host acceptance and installation
+
+Run from the Host checkout. Installing is outward-facing: **do it only with the owner's go-ahead**.
+
+```bash
+# exact-package acceptance: starts the packaged server and compares list_tools with the manifest
+uv run python scripts/validate_plugin_package.py /abs/path/plugin.zip
+
+# install (local or target instance)
+uv run python nutria.py --store <store> --plugin-install /abs/path/plugin.zip \
+  --plugin-enable-after-install --plugin-replace-existing
+uv run python nutria.py --store <store> --plugin-list
+```
+
+(`Host:nutria.py`, `Host:src/personas/plugins/service.py`.) Other flags: `--plugin-scope`,
+`--plugin-scope-id`, `--plugin-enable`, `--plugin-disable`, `--plugin-uninstall`. The admin API also
+installs (`Host:src/api/routers/admin_plugins.py`). Signature checking is warn-only. After install:
+configure secrets and settings, enable, add the connection id to the agent's `allowed_connections`, and
+restart the API if you installed by CLI while it was running (to verify whether a restart is needed for
+your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml` pins
+`nutria-plugin>=0.8.0,<0.9`).
+
+### 11.3 Live-test checklist
+
+- [ ] Owner approved the target instance and any real effect; use the vendor sandbox when one exists.
+- [ ] Package acceptance JSON is accepted; keep it with the ZIP and its SHA-256.
+- [ ] Plugin listed, enabled, health/read capability works with real credentials.
+- [ ] Each read returns real data; a wrong credential gives a clear failure.
+- [ ] For each effect: ask the agent in natural language; the preview shows exact values; nothing
+      changed at the vendor yet.
+- [ ] Approve; exactly one change at the vendor; Host receipt state `completed`; the declared receipt
+      is present.
+- [ ] Approve again: refused, no second change.
+- [ ] Change vendor state between preview and approval: refused as stale.
+- [ ] Break the network or use an invalid input: state is `failed` or `uncertain` as designed, and the
+      agent reconciles instead of repeating.
+- [ ] Public-audience capability from a second contact sees nothing of the first.
+- [ ] Logs contain no secrets.
+- [ ] Test records cleaned up or cancelled; results written in the plugin's `plugin:docs/`.
+
+## 12. Versioning
+
+- Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
+  states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
+  in CI).
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.8.0,<0.9` and **refresh the lock**. A loose floor with
+  an old lock makes CI validate older rules than the Host enforces (in 2026-11 the MRW, WhatsApp and
+  Trello repositories lock 0.6.1 while the Host runs 0.8.0).
+- Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the
+  changelog, relock, validate, run tests, repack.
+- Upgrade order for a new contract feature: SDK release → Host upgrade → plugin release.
+- Releasing a tool-schema change invalidates pending previews.
+
+## 13. Mistakes already made (MRW and sibling history)
+
+From `git log` and `MRW:CHANGELOG.md`.
+
+| Version | Mistake | Rule |
+|---|---|---|
+| 0.1.x–0.2.4 | guessed date format, search mode, operation and status meaning (`Estado=0`) | verify against vendor docs and real responses first |
+| 0.7.5–0.7.6 | preview returned the expanded vendor request and lost multiplicity | preview = tool call; put the vendor view in a separate `preview` key |
+| 0.7.9–0.7.11 | skills and docs prescribed Host lifecycle and forced Tasks | skills are domain guidance |
+| 0.7.11 | old CLI and ZIPs left inside the tree broke packing | locked CLI, build outside the tree |
+| 0.8.1 | cancellation success inferred loosely | explicit evidence and identity match, else uncertain |
+| 0.8.2 | provider default declared in an unsigned schema marker | `provider_default_arguments` |
+| 0.8.5–0.8.8 | **four releases** for previews dropping supplied `""`, `[]`, `null` | generic empty/null loop test from day one |
+| 0.8.8 | parcel defaults silently used when the agent had no dimensions | the agent asks; defaults are visible and fingerprinted |
+| 0.8.3 → 0.8.9 | public tracking returned personal data without scope | audience rules in section 7 |
+| 0.8.9 | host-control declared, preview returned no receipt: every confirmation refused | `assert_server_receipt_bindings` over every tool |
+| Trello 0.3.1 | previews used vendor parameter names | same as above |
+| email/WhatsApp 0.9.2/0.4.9 | read filters not declared as inputs | declare every argument |
+| email 0.9.2 | release committed an empty `pyproject.toml` and lock; local state database tracked in git | check the diff of every release; ignore `.state/`; CI must be green |
+| WhatsApp 0.5.1 | unmatched phone format returned `ok` with nothing | normalise identifiers and say "not found" |
+
+Still open in MRW 0.8.9-beta, do not copy: a SAGEC error during `create_shipment` or a gateway error in
+`confirm_shipment` returns a summary **without** `operation_facts` (the Host ends at `uncertain` only
+because the call "succeeded"). Return explicit facts instead.
+
+## 14. Worked example: MRW create_shipment
+
+Files: `MRW:plugin.json` (capability `mrw.shipments.create`), `MRW:mcp_server/server.py`,
+`MRW:tests/test_preview_conformance.py`, `MRW:tests/test_operation_facts.py`.
+
+**1. Contract.** `effect: external_write`, `effect_scope: world`, `domains: [mrw]`,
+`exposure: model`, audience internal, `prepared_action` (`preview_only` true/false, TTL 900),
+`idempotency` (`idempotency_key`, required), `completion` = declared `mrw.shipment.created`, basis
+`confirmed_mutation`, single target, `provider_default_arguments: [fecha, codigo_servicio]`, 19 inputs
+with recipient fields as `personal_identifier`, produces `.shipment` (`mrw.shipment`).
+
+**2. Schema.** `create_shipment(..., preview_only: bool, idempotency_key: str = "",
+expected_normalization_state_fingerprint, expected_normalized_effect_fingerprint)`; the last two carry
+the two `x-nutria-host-control` markers. Descriptions tell the agent to ask for parcel dimensions.
+
+**3. Normalise once.** `normalize_shipment_request` is the single function used by preview and execution:
+date default (Europe/Madrid), service default, address parsing, package expansion, validation. Invalid
+input raises `ToolError` (nothing sent).
+
+**4. Preview.** Returns:
+
+- `prepared_action.arguments` from `_shipment_execution_arguments`: the tool call, echoing supplied
+  empty values;
+- `preview.normalized_effect` and default provenance, for the reader;
+- `receipt.state_fingerprint` = hash of normaliser revision + consumed defaults;
+  `receipt.normalized_effect_fingerprint` = hash of the normalised shipment;
+- `operation_facts` `not_applicable` / `none`.
+
+**5. Host.** Checks the preview, stores it encrypted, renders the arguments for approval. On approval it
+calls the tool with `preview_only=false`, `idempotency_key=prepared:<action id>` and both fingerprints.
+
+**6. Execute.** Refuses without key or fingerprints; recomputes both and refuses if settings or
+normalisation changed; sends one SAGEC `TransmEnvio` request.
+
+**7. Facts.** With a waybill and non-zero `Estado`: `succeeded` / `confirmed`, target = waybill,
+receipt `mrw.shipment.created`, `provider_receipt` with waybill and key → `completed`. Otherwise
+`failed` / `none`. **Improvement to apply in new plugins:** a transport error after sending should
+return `unknown` / `uncertain` with a `reconciliation_ref`, and a response that cannot be interpreted
+should not be called `failed`. SAGEC receives no idempotency key, so a local ledger would also protect
+against a repeated dispatch.
+
+**8. Two-step variant.** `create_and_confirm_shipment` creates, then confirms only the returned
+waybill. Unproven confirmation → `mutation: uncertain`, target `missing_effects: [confirmation]`,
+`reconciliation_ref` → Host state `partial`. No automatic cancel, no second confirmation.
+
+**9. Tests.** SDK vectors; realistic examples taken from production failures; every optional argument
+sent empty and null; receipt present for every host-controlled tool; facts validated per capability.
+
+## 15. Documents that disagree with the code
+
+Follow the code. Fix these in a separate change.
+
+| Document | Claim | Code |
+|---|---|---|
+| `docs/connection-types.md` | connection files use `runtime`, `base_url`, `secret`; tools are `conn_<plugin>--<connection>__<tool>` | Host requires `type`, `endpoint`, `env_var`; tools are `conn_<connection>__<tool>` |
+| `docs/security.md` | statuses `UNTRUSTED`/`UNSIGNED`; deterministic signatures; extensions `.pdf .xsd .csv` | `src/nutria_plugin/signing.py` has `VERIFIED`, `MISSING`, `INVALID`; `src/nutria_plugin/bundle.py` has another extension list |
+| `docs/security.md` | `zeep` in the standard runtime | not in `Host:pyproject.toml` |
+| `docs/cli.md` | stored ZIP entries; validate needs a connection or skill; no `migrate` | deflated; no such check; command exists |
+| `docs/python-api.md` | `scaffold_plugin("my-plugin", "My Plugin", Path("."))`; `validate_zip` returns warnings | signature is `(target_dir, plugin_id, name)`; returns errors |
+| `Host:docs/PLUGIN_QUICK_REFERENCE.md`, `Host:docs/PLUGIN_TESTING_GUIDE.md` | SDK 0.6.0; flag `--enable-after-install` | 0.8.0; `--plugin-enable-after-install` |
+| `Host:AGENTS.md` | schema 5.0 | 6.0 |
+
+## 16. Keeping this guide true
+
+An SDK change is not finished until this guide matches (see `CONTRIBUTING.md`).
+`tests/test_authoring_guide_drift.py` fails when:
+
+- a cited SDK path, `path::symbol`, class, function, constant or dotted manifest field no longer exists;
+- a cited `nutria-plugin` command or flag no longer exists;
+- a manifest, capability, input, output, provider, resource-type, facts or reviewable-action field, an
+  enum value or a CLI command exists in the SDK but is not mentioned here;
+- the example manifest above stops validating;
+- the "Last verified against SDK" line differs from the package version.
+
+When it fails on the version line: re-read the changelog, update the affected sections and briefs, then
+change the line. Changing only the line defeats the purpose.

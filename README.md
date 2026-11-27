@@ -12,6 +12,10 @@ ChatBotNutralia owns task context, reviewable drafts, revisions, approval,
 idempotency, and completion receipts. Plugins own authoritative provider reads
 and exact delivery of an approved snapshot.
 
+## Building a plugin
+
+Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
+
 ## Install
 
 ```bash

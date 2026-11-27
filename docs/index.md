@@ -4,6 +4,7 @@ Developer reference for SDK `0.8.0` and manifest schema `6.0`.
 
 | Document | Purpose |
 |---|---|
+| [plugin-authoring/](plugin-authoring/README.md) | Start here: end-to-end guide, plugin inventory and briefs |
 | [quickstart.md](quickstart.md) | Build a strict schema 6.0 plugin |
 | [migration-6.0.md](migration-6.0.md) | Migrate a 5.0 plugin to 6.0 |
 | [manifest.md](manifest.md) | Manifest, capability, and provider contracts |

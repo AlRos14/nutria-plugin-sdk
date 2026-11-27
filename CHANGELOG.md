@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Documentation only; no change to the package.
+
+- Add the plugin authoring guide (`docs/plugin-authoring/`): guide, plugin inventory and briefs for the
+  email, WordPress+Woo, Odoo and Correos plugins.
+- Add `tests/test_authoring_guide_drift.py` and `CONTRIBUTING.md`: SDK changes must update the guide.
+
 ## 0.8.0
 
 Breaking for manifests that relied on the older, looser audience rules; additive for receipt-aware plugins.
