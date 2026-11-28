@@ -12,6 +12,10 @@ from .hierarchy import HierarchicalAttributeDescriptor
 
 
 _RESOURCE_TYPE_PATTERN = r"^[a-z][a-z0-9_.-]{0,127}$"
+_MEDIA_TYPE_PATTERN = r"^[a-z0-9!#$&^_.+-]+/(?:[a-z0-9!#$&^_.+-]+|\*)$"
+
+#: Maximum artifact payload size, matching the Host artifact store's per-file limit.
+MAX_ARTIFACT_BYTES = 26_214_400
 
 #: The audience vocabulary shared with the Host. Unknown values fail validation.
 AUDIENCE_VOCABULARY = frozenset({"public_customer", "private_internal", "team_internal"})
@@ -220,6 +224,35 @@ class ResourceBinding(BaseModel):
         return value
 
 
+class ArtifactSpec(BaseModel):
+    """File bytes travel with this input or output, within these limits.
+
+    Without it an ``artifact`` input or output is a plain World reference, as before 0.9. With it the
+    Host hands the plugin the file content for the current call (inputs) or stores the content the
+    plugin returns (outputs). See ``nutria_plugin.artifacts``.
+    """
+
+    media_types: list[str] = Field(..., min_length=1)
+    max_bytes: int = Field(..., ge=1, le=MAX_ARTIFACT_BYTES)
+    delivery: Literal["inline_base64"]
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("media_types")
+    @classmethod
+    def _validate_media_types(cls, value: list[str]) -> list[str]:
+        import re
+
+        normalized = [item.strip().lower() for item in value]
+        if any(not re.fullmatch(_MEDIA_TYPE_PATTERN, item) for item in normalized):
+            raise ValueError(
+                "artifact media_types must be exact MIME types or major wildcards such as image/*"
+            )
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("artifact media_types must not contain duplicates")
+        return normalized
+
+
 class CapabilityInputBinding(BaseModel):
     """Maps a typed value or world resource to one plugin argument."""
 
@@ -229,6 +262,7 @@ class CapabilityInputBinding(BaseModel):
     resource_type: ResourceType | str | None = None
     required: bool = True
     data_class: DataClass
+    artifact: ArtifactSpec | None = None
     requires_provenance: bool = False
     accepted_origins: list[Literal["current_user", "world_resource"]] = Field(min_length=1)
     # ``conversation_contact``: this argument names the one person the conversation is with. When the host
@@ -247,6 +281,12 @@ class CapabilityInputBinding(BaseModel):
 
     @model_validator(mode="after")
     def _validate_kind(self) -> "CapabilityInputBinding":
+        if self.artifact is not None and not (
+            self.kind == "resource" and _is_artifact_type(self.resource_type)
+        ):
+            raise ValueError(
+                "artifact specification is allowed only on resource inputs of type artifact"
+            )
         if self.scope is not None:
             if self.kind != "value":
                 raise ValueError("a conversation-scoped input must be a value input")
@@ -271,6 +311,7 @@ class CapabilityOutputBinding(BaseModel):
     output_name: str = Field(..., pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
     many: bool = False
     data_class: DataClass
+    artifact: ArtifactSpec | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -279,6 +320,17 @@ class CapabilityOutputBinding(BaseModel):
     def _validate_resource_type(cls, value: ResourceType | str) -> ResourceType | str:
         _validate_resource_type_id(value)
         return value
+
+    @model_validator(mode="after")
+    def _validate_artifact_spec(self) -> "CapabilityOutputBinding":
+        if self.artifact is not None and not _is_artifact_type(self.resource_type):
+            raise ValueError("artifact specification is allowed only on outputs of type artifact")
+        return self
+
+
+def _is_artifact_type(value: ResourceType | str | None) -> bool:
+    raw = value.value if isinstance(value, ResourceType) else value
+    return raw == ResourceType.ARTIFACT.value
 
 
 def _validate_resource_type_id(value: ResourceType | str) -> None:

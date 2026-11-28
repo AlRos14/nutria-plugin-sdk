@@ -29,6 +29,7 @@ import pytest
 from pydantic import BaseModel
 
 import nutria_plugin
+from nutria_plugin import artifacts
 from nutria_plugin import capabilities, cli, hierarchy, manifest, operation_facts, ownership, skills
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +53,10 @@ FIELD_PREFIXES: dict[str, type[BaseModel]] = {
 }
 
 NESTED_MODELS: tuple[type[BaseModel], ...] = (
+    capabilities.ArtifactSpec,
+    artifacts.ArtifactFile,
+    artifacts.ArtifactDescriptor,
+    artifacts.ArtifactPayload,
     capabilities.CapabilityRequirement,
     capabilities.PreparedActionDescriptor,
     capabilities.IdempotencyDescriptor,
@@ -82,6 +87,7 @@ ENUMS: tuple[type[Enum], ...] = (
 )
 
 LITERALS: tuple[Any, ...] = (
+    artifacts.ArtifactErrorCode,
     capabilities.CompletionBasis,
     operation_facts.ProviderOutcome,
     operation_facts.MutationFact,
@@ -105,7 +111,7 @@ EXTERNAL_NAMES = frozenset(
     CORREOS_CLIENT_SECRET CORREOS_TRACKPUB_CLIENT_ID CORREOS_TRACKPUB_CLIENT_SECRET
     """.split()
     + """
-    allowed_connections api_key build_odoo_plugins classify_receipt classify_email client_id
+    content_base64 allowed_connections api_key build_odoo_plugins classify_receipt classify_email client_id
     client_secret confirm_shipment create_and_confirm_shipment create_note create_shipment
     custom_header customer_entity_selector dedupe_key contact_id conversation_id conversation_ownership
     env_var event_ts event_type execute_kw expected_normalization_state_fingerprint

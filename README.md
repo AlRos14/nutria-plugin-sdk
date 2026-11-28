@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.8.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.9.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -19,7 +19,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.8.0
+uv add nutria-plugin==0.9.0
 ```
 
 ## Scaffold and validate

@@ -1,7 +1,7 @@
 # plugin.json manifest reference
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
-capability authority, prepared-action provider defaults, and provider topology. SDK 0.8.0 accepts exactly schema
+capability authority, prepared-action provider defaults, and provider topology. SDK 0.9.0 accepts exactly schema
 `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -136,6 +136,24 @@ and health capability, and one or more resource types. Each resource type has:
 Capability connections must have a matching provider connection. Referenced
 search, inspect, health, prepare, and execute capabilities must exist in the
 same manifest.
+
+## Artifact bindings
+
+A `kind: resource` input with `resource_type: artifact` is a plain World reference unless it declares
+`input.artifact`. With it, file bytes travel: an `ArtifactSpec` with a non-empty `media_types` list, `max_bytes` between 1 and
+`MAX_ARTIFACT_BYTES` (25 MiB), and `delivery: inline_base64`. `media_types` accepts exact MIME types
+such as `application/pdf` or major wildcards such as `image/*`. A spec on any other input fails
+validation.
+
+The model supplies only an artifact reference. The Host resolves it in the authorized turn and gives
+the plugin `{artifact_ref, sha256, media_type, byte_size, name, content_base64}` at preview and
+execution. Prepared action arguments store the same descriptor without `content_base64`. Preview
+conformance compares descriptors and rejects content in frozen arguments.
+
+An output with `resource_type: artifact` and `output.artifact` (the same `ArtifactSpec`) contains
+`{name, media_type, byte_size, sha256, content_base64}`; `many: true` contains a list. The result
+validator strictly decodes base64 and checks media type, maximum size, byte size and SHA-256. Without
+`output.artifact` an artifact output is a plain reference and carries no bytes.
 
 ## Reviewable actions
 

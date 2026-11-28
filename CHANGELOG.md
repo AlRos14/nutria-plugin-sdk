@@ -8,6 +8,25 @@ Documentation only; no change to the package.
   email, WordPress+Woo, Odoo and Correos plugins.
 - Add `tests/test_authoring_guide_drift.py` and `CONTRIBUTING.md`: SDK changes must update the guide.
 
+## 0.9.0
+
+Additive: every 0.8.0 manifest keeps validating. An `artifact` input or output without the new spec
+stays a plain World reference.
+
+- Files as capability input and output: optional `ArtifactSpec` (`media_types`, `max_bytes`,
+  `delivery: inline_base64`) on `artifact` inputs and outputs, and the shared 25 MiB
+  `MAX_ARTIFACT_BYTES` limit (same as the Host artifact store).
+- Add `ArtifactFile`, `ArtifactDescriptor`, `ArtifactPayload`, `artifact_descriptor`,
+  `read_artifact_argument`, `verify_artifact_output`, `media_type_accepted`, `ArtifactError`, and
+  `artifact_output`. Input helpers validate strict
+  base64, size, media type, and SHA-256 before plugin effects; prepared actions contain descriptors
+  without payload bytes.
+- Extend prepared-preview conformance to compare artifact descriptors and reject
+  `preview_artifact_content_frozen` snapshots.
+- Validate base64, media type, size and SHA-256 of artifact outputs that declare a spec. Export `ARTIFACT_OUTPUT_CONFORMANCE_VECTORS`.
+- Update the plugin authoring guide, capability reference, manifest reference, and drift checks for
+  artifact contracts and helpers.
+
 ## 0.8.0
 
 Breaking for manifests that relied on the older, looser audience rules; additive for receipt-aware plugins.

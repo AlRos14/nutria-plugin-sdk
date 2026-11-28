@@ -77,6 +77,35 @@ The Host decides what reaches the inference provider from these classes, the ten
 retention posture. It never guesses from field names, so classify honestly: an output that may carry
 personal text is `personal_content`.
 
+## 4.1 Artifact inputs and outputs
+
+A `kind: resource` binding with `resource_type: artifact` is a plain World reference (no bytes) unless
+it declares an `artifact` specification (`src/nutria_plugin/capabilities.py::ArtifactSpec`); with it
+the Host delivers the file content. The specification requires a
+non-empty `media_types` list, `max_bytes` from 1 through `MAX_ARTIFACT_BYTES` (25 MiB), and
+`delivery: inline_base64`. Each media type is an exact MIME type such as `application/pdf` or a major
+wildcard such as `image/*`. A different resource type cannot declare `artifact`.
+
+The Agent supplies only the artifact reference. The Host resolves it in the authorized scope and
+passes the plugin `{artifact_ref, sha256, media_type, byte_size, name, content_base64}` during preview
+and execution. Plugins should call `read_artifact_argument(value, spec)` from
+`src/nutria_plugin/artifacts.py` before any effect. It strictly decodes base64 and checks the media
+type, maximum size, byte size and SHA-256. `ArtifactError.code` is one of
+`ARTIFACT_MISSING_CONTENT`, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_SIZE_MISMATCH`,
+`ARTIFACT_TOO_LARGE`, `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, or `ARTIFACT_MALFORMED`.
+
+Prepared actions retain an `ArtifactDescriptor` (`artifact_ref`, `sha256`, `media_type`, `byte_size`,
+`name`) and never file bytes. A preview echoes that descriptor without `content_base64`; the Host
+rejects an echoed payload with `PREVIEW_ARTIFACT_CONTENT_FROZEN`. The approval view can identify the
+file by name, size and a short SHA-256.
+
+An artifact output binding (`resource_type: artifact`) that declares `artifact` (the same
+`ArtifactSpec`) returns `{name, media_type, byte_size, sha256, content_base64}`; with
+`output.many: true`, a list of them. `artifact_output(name, media_type, content)` builds the object and
+`verify_artifact_output(value, spec)` checks it; result validation checks base64, media type, maximum
+size, byte size and SHA-256. The Host stores the file and gives the model only the reference. Run the shared
+`ARTIFACT_OUTPUT_CONFORMANCE_VECTORS` for output conformance.
+
 ## 5. PreparedAction authoring
 
 A model-selectable `external_write` must declare `prepared_action`. The model calls the preparation

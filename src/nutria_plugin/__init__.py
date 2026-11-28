@@ -21,7 +21,9 @@ from pathlib import Path
 
 from .capabilities import (
     AUDIENCE_VOCABULARY,
+    MAX_ARTIFACT_BYTES,
     PRIVATE_OUTPUT_CLASSES,
+    ArtifactSpec,
     CapabilityDescriptor,
     CapabilityEffect,
     CapabilityExposure,
@@ -55,6 +57,7 @@ from .ownership import (
 )
 from .prepared_preview import (
     HOST_CONTROL_RECEIPT_FIELDS,
+    PREVIEW_ARTIFACT_CONTENT_FROZEN,
     PREVIEW_CONFORMANCE_VECTORS,
     RECEIPT_CONFORMANCE_VECTORS,
     PluginReceipt,
@@ -98,6 +101,7 @@ from .bundle import PluginBundleError, extract_plugin_bundle, load_plugin_bundle
 from .packaging import PackagingError, pack_plugin, scaffold_plugin, validate_plugin_dir
 from .signing import SignatureStatus, generate_keypair, sign_manifest, verify_manifest
 from .mcp_results import (
+    ARTIFACT_OUTPUT_CONFORMANCE_VECTORS,
     MCPResultContractError,
     normalize_mcp_result,
     project_result_path,
@@ -105,10 +109,28 @@ from .mcp_results import (
     validate_declared_outputs,
     validate_operation_facts,
 )
+from .artifacts import (
+    ARTIFACT_MALFORMED,
+    ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED,
+    ARTIFACT_MISSING_CONTENT,
+    ARTIFACT_SHA256_MISMATCH,
+    ARTIFACT_SIZE_MISMATCH,
+    ARTIFACT_TOO_LARGE,
+    ArtifactError,
+    ArtifactErrorCode,
+    ArtifactDescriptor,
+    ArtifactFile,
+    ArtifactPayload,
+    artifact_descriptor,
+    artifact_output,
+    media_type_accepted,
+    read_artifact_argument,
+    verify_artifact_output,
+)
 from .operation_facts import OPERATION_FACTS_KEY, OperationFacts, TargetFact, extract_operation_facts
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.8.0"
+_FALLBACK_VERSION = "0.9.0"
 
 
 def _source_checkout_version() -> str | None:
@@ -169,6 +191,8 @@ __all__ = [
     "ReviewableActionMode",
     "ReviewableActionField",
     "AUDIENCE_VOCABULARY",
+    "MAX_ARTIFACT_BYTES",
+    "ArtifactSpec",
     "PRIVATE_OUTPUT_CLASSES",
     "CapabilityDescriptor",
     "CapabilityEffect",
@@ -211,8 +235,10 @@ __all__ = [
     "verify_manifest",
     # MCP result contracts
     "MCPResultContractError",
+    "ARTIFACT_OUTPUT_CONFORMANCE_VECTORS",
     # Prepared-preview conformance
     "PREVIEW_CONFORMANCE_VECTORS",
+    "PREVIEW_ARTIFACT_CONTENT_FROZEN",
     "RECEIPT_CONFORMANCE_VECTORS",
     "HOST_CONTROL_RECEIPT_FIELDS",
     "PluginReceipt",
@@ -230,6 +256,23 @@ __all__ = [
     "validate_capability_result",
     "validate_declared_outputs",
     "validate_operation_facts",
+    # Artifacts
+    "ArtifactDescriptor",
+    "ArtifactFile",
+    "ArtifactPayload",
+    "ArtifactError",
+    "ArtifactErrorCode",
+    "ARTIFACT_MISSING_CONTENT",
+    "ARTIFACT_SHA256_MISMATCH",
+    "ARTIFACT_SIZE_MISMATCH",
+    "ARTIFACT_TOO_LARGE",
+    "ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED",
+    "ARTIFACT_MALFORMED",
+    "artifact_descriptor",
+    "read_artifact_argument",
+    "media_type_accepted",
+    "artifact_output",
+    "verify_artifact_output",
     # Operation facts
     "OPERATION_FACTS_KEY",
     "OperationFacts",

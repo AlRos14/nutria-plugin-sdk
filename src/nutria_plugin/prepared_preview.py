@@ -17,6 +17,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from .artifacts import artifact_descriptor
+from .capabilities import MAX_ARTIFACT_BYTES
+
 HOST_CONTROL_SCHEMA_KEY = "x-nutria-host-control"
 
 #: The only host-control markers the Host projects, and the top-level receipt field each binds.
@@ -32,6 +35,7 @@ CONTRADICTED = "supplied_argument_contradicted"
 NOT_A_PREVIEW = "snapshot_is_not_a_preview"
 MISSING_RECEIPT_FIELD = "missing_receipt_field"
 EMPTY_RECEIPT_FIELD = "empty_receipt_field"
+PREVIEW_ARTIFACT_CONTENT_FROZEN = "preview_artifact_content_frozen"
 
 
 class PluginReceipt(BaseModel):
@@ -335,6 +339,38 @@ def _is_unset(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+def _artifact_input_arguments(capability: Mapping[str, Any]) -> set[str]:
+    found: set[str] = set()
+    for binding in capability.get("inputs") or ():
+        if not isinstance(binding, Mapping):
+            continue
+        resource_type = binding.get("resource_type")
+        if (
+            binding.get("kind") == "resource"
+            and getattr(resource_type, "value", resource_type) == "artifact"
+            and binding.get("artifact") is not None
+        ):
+            found.add(str(binding.get("argument_name") or ""))
+    return found - {""}
+
+
+def _contains_artifact_content(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return "content_base64" in value or any(
+            _contains_artifact_content(item) for item in value.values()
+        )
+    if isinstance(value, list):
+        return any(_contains_artifact_content(item) for item in value)
+    return False
+
+
+def _artifact_descriptor_equal(prepared: Any, explicit: Any) -> bool:
+    try:
+        return artifact_descriptor(prepared) == artifact_descriptor(explicit)
+    except ValueError:
+        return False
+
+
 def check_prepared_preview(
     capability: Mapping[str, Any],
     input_schema: Mapping[str, Any],
@@ -354,6 +390,7 @@ def check_prepared_preview(
         for name, descriptor in properties.items()
         if isinstance(descriptor, Mapping) and descriptor.get(HOST_CONTROL_SCHEMA_KEY)
     )
+    artifact_arguments = _artifact_input_arguments(capability)
     provider_defaults = set(capability.get("provider_default_arguments") or ())
     violations: list[str] = []
     if preview_argument and snapshot.get(preview_argument) != prepared.get("preview_value"):
@@ -369,6 +406,12 @@ def check_prepared_preview(
             continue
         if name not in snapshot:
             violations.append(f"{OMITTED}:{name}")
+        elif name in artifact_arguments:
+            echoed = snapshot[name]
+            if _contains_artifact_content(echoed):
+                violations.append(f"{PREVIEW_ARTIFACT_CONTENT_FROZEN}:{name}")
+            if not _artifact_descriptor_equal(echoed, explicit):
+                violations.append(f"{CONTRADICTED}:{name}")
         elif name not in personal and not _contains(snapshot[name], explicit):
             violations.append(f"{CONTRADICTED}:{name}")
     return violations
@@ -388,6 +431,32 @@ _SCHEMA = {
         "idempotency_key": {"type": "string"},
     },
     "required": ["recipient"],
+}
+_ARTIFACT_CAPABILITY = {
+    "prepared_action": {"preview_argument": "preview_only", "preview_value": True},
+    "inputs": [
+        {
+            "kind": "resource",
+            "resource_type": "artifact",
+            "argument_name": "attachment",
+            "artifact": {
+                "media_types": ["application/pdf"],
+                "max_bytes": MAX_ARTIFACT_BYTES,
+                "delivery": "inline_base64",
+            },
+        }
+    ],
+}
+_ARTIFACT_SCHEMA = {
+    "properties": {"attachment": {"type": "object"}, "preview_only": {"type": "boolean"}},
+    "required": ["attachment"],
+}
+_ARTIFACT_DESCRIPTOR = {
+    "artifact_ref": "artifact:example",
+    "sha256": "a" * 64,
+    "media_type": "application/pdf",
+    "byte_size": 5,
+    "name": "label.pdf",
 }
 
 #: Shared cases: ``violations`` is the exact expected result of ``check_prepared_preview``.
@@ -451,6 +520,45 @@ PREVIEW_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
         "requested": {"recipient": "Ana", "preview_only": True},
         "snapshot": {"recipient": "Ana", "preview_only": False},
         "violations": ["snapshot_is_not_a_preview:preview_only"],
+    },
+    {
+        "name": "artifact_preview_echoes_descriptor_without_content",
+        "capability": _ARTIFACT_CAPABILITY,
+        "schema": _ARTIFACT_SCHEMA,
+        "requested": {
+            "attachment": {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+            "preview_only": True,
+        },
+        "snapshot": {"attachment": _ARTIFACT_DESCRIPTOR, "preview_only": True},
+        "violations": [],
+    },
+    {
+        "name": "artifact_preview_must_not_freeze_content",
+        "capability": _ARTIFACT_CAPABILITY,
+        "schema": _ARTIFACT_SCHEMA,
+        "requested": {
+            "attachment": {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+            "preview_only": True,
+        },
+        "snapshot": {
+            "attachment": {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+            "preview_only": True,
+        },
+        "violations": [f"{PREVIEW_ARTIFACT_CONTENT_FROZEN}:attachment"],
+    },
+    {
+        "name": "artifact_preview_descriptor_change_is_contradicted",
+        "capability": _ARTIFACT_CAPABILITY,
+        "schema": _ARTIFACT_SCHEMA,
+        "requested": {
+            "attachment": {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+            "preview_only": True,
+        },
+        "snapshot": {
+            "attachment": {**_ARTIFACT_DESCRIPTOR, "sha256": "b" * 64},
+            "preview_only": True,
+        },
+        "violations": [f"{CONTRADICTED}:attachment"],
     },
 )
 

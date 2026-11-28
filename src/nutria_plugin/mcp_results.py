@@ -12,6 +12,7 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .artifacts import ArtifactError, artifact_output, verify_artifact_output
 from .operation_facts import OperationFacts, extract_operation_facts
 
 
@@ -84,10 +85,18 @@ def validate_declared_outputs(
 
     for binding in produces:
         value = project_result_path(payload, str(binding.get("result_path") or ""))
-        if binding.get("many") and not isinstance(value, list):
+        many = bool(binding.get("many"))
+        if many and not isinstance(value, list):
             raise MCPResultContractError(
                 f"declared many output is not a list: {binding.get('result_path')}"
             )
+        spec = binding.get("artifact")
+        if spec is not None and value is not None:
+            for item in value if many else [value]:
+                try:
+                    verify_artifact_output(item, spec)
+                except (ArtifactError, ValueError) as exc:
+                    raise MCPResultContractError(str(exc)) from exc
 
 
 def validate_capability_result(
@@ -151,3 +160,94 @@ def validate_operation_facts(capability: Mapping[str, Any], facts: OperationFact
         raise MCPResultContractError("delivery_confirmation basis requires phase 'delivered'")
     if completion.get("targets") == "all_requested" and facts.partial:
         raise MCPResultContractError("all_requested targets cannot be confirmed while partial")
+
+
+_VALID_ARTIFACT_OUTPUT = artifact_output("label.pdf", "application/pdf", b"%PDF-")
+_WRONG_SHA_ARTIFACT_OUTPUT = {
+    **_VALID_ARTIFACT_OUTPUT,
+    "sha256": "0" * 64,
+}
+_WRONG_SIZE_ARTIFACT_OUTPUT = {
+    **_VALID_ARTIFACT_OUTPUT,
+    "byte_size": _VALID_ARTIFACT_OUTPUT["byte_size"] + 1,
+}
+_TOO_LARGE_ARTIFACT_OUTPUT = artifact_output("label.pdf", "application/pdf", b"%PDF-")
+_MISSING_CONTENT_ARTIFACT_OUTPUT = {
+    key: value
+    for key, value in _VALID_ARTIFACT_OUTPUT.items()
+    if key != "content_base64"
+}
+
+#: Shared output cases for plugin and Host validators. ``expected_error`` is a stable message.
+ARTIFACT_OUTPUT_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "valid_artifact_output",
+        "capability": {
+            "produces": [
+                {
+                    "result_path": ".file",
+                    "resource_type": "artifact",
+                    "artifact": {"media_types": ["application/pdf"], "max_bytes": 5, "delivery": "inline_base64"},
+                }
+            ]
+        },
+        "payload": {"file": _VALID_ARTIFACT_OUTPUT},
+        "expected_error": None,
+    },
+    {
+        "name": "artifact_output_wrong_sha256",
+        "capability": {
+            "produces": [
+                {
+                    "result_path": ".file",
+                    "resource_type": "artifact",
+                    "artifact": {"media_types": ["application/pdf"], "max_bytes": 5, "delivery": "inline_base64"},
+                }
+            ]
+        },
+        "payload": {"file": _WRONG_SHA_ARTIFACT_OUTPUT},
+        "expected_error": "artifact sha256 does not match its content",
+    },
+    {
+        "name": "artifact_output_wrong_size",
+        "capability": {
+            "produces": [
+                {
+                    "result_path": ".file",
+                    "resource_type": "artifact",
+                    "artifact": {"media_types": ["application/pdf"], "max_bytes": 6, "delivery": "inline_base64"},
+                }
+            ]
+        },
+        "payload": {"file": _WRONG_SIZE_ARTIFACT_OUTPUT},
+        "expected_error": "artifact byte_size does not match its content",
+    },
+    {
+        "name": "artifact_output_too_large",
+        "capability": {
+            "produces": [
+                {
+                    "result_path": ".file",
+                    "resource_type": "artifact",
+                    "artifact": {"media_types": ["application/pdf"], "max_bytes": 4, "delivery": "inline_base64"},
+                }
+            ]
+        },
+        "payload": {"file": _TOO_LARGE_ARTIFACT_OUTPUT},
+        "expected_error": "artifact exceeds the declared max_bytes",
+    },
+    {
+        "name": "artifact_output_missing_content",
+        "capability": {
+            "produces": [
+                {
+                    "result_path": ".file",
+                    "resource_type": "artifact",
+                    "artifact": {"media_types": ["application/pdf"], "max_bytes": 5, "delivery": "inline_base64"},
+                }
+            ]
+        },
+        "payload": {"file": _MISSING_CONTENT_ARTIFACT_OUTPUT},
+        "expected_error": "artifact is missing content_base64",
+    },
+)

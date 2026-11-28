@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from nutria_plugin.mcp_results import (
+    ARTIFACT_OUTPUT_CONFORMANCE_VECTORS,
     MCPResultContractError,
     normalize_mcp_result,
     validate_capability_result,
@@ -68,3 +69,19 @@ def test_validates_capability_against_protocol_values() -> None:
     )
 
     assert payload == {"ok": True, "chats": []}
+
+
+@pytest.mark.parametrize(
+    "vector", ARTIFACT_OUTPUT_CONFORMANCE_VECTORS, ids=lambda item: item["name"]
+)
+def test_artifact_output_conformance_vectors(vector: dict) -> None:
+    expected_error = vector["expected_error"]
+    if expected_error is None:
+        assert validate_capability_result(
+            vector["capability"], structured_content=vector["payload"]
+        ) == vector["payload"]
+    else:
+        with pytest.raises(MCPResultContractError, match=expected_error):
+            validate_capability_result(
+                vector["capability"], structured_content=vector["payload"]
+            )

@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from nutria_plugin import PREVIEW_CONFORMANCE_VECTORS, CapabilityDescriptor, check_prepared_preview
+from nutria_plugin import (
+    PREVIEW_ARTIFACT_CONTENT_FROZEN,
+    PREVIEW_CONFORMANCE_VECTORS,
+    CapabilityDescriptor,
+    check_prepared_preview,
+)
 from tests.test_capability_contracts import _capability, _safety_contracts
 
 
@@ -84,3 +89,25 @@ def test_personal_values_are_checked_for_presence_only() -> None:
         )
         == []
     )
+
+
+def test_artifact_preview_vectors_cover_descriptor_echo_and_frozen_content() -> None:
+    by_name = {vector["name"]: vector for vector in PREVIEW_CONFORMANCE_VECTORS}
+
+    descriptor_echo = by_name["artifact_preview_echoes_descriptor_without_content"]
+    assert check_prepared_preview(
+        descriptor_echo["capability"],
+        descriptor_echo["schema"],
+        descriptor_echo["requested"],
+        descriptor_echo["snapshot"],
+    ) == []
+
+    frozen = by_name["artifact_preview_must_not_freeze_content"]
+    assert check_prepared_preview(
+        frozen["capability"], frozen["schema"], frozen["requested"], frozen["snapshot"]
+    ) == [f"{PREVIEW_ARTIFACT_CONTENT_FROZEN}:attachment"]
+
+    changed = by_name["artifact_preview_descriptor_change_is_contradicted"]
+    assert check_prepared_preview(
+        changed["capability"], changed["schema"], changed["requested"], changed["snapshot"]
+    ) == ["supplied_argument_contradicted:attachment"]

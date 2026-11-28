@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.8.0** (manifest schema `6.0`).
+**Last verified against SDK 0.9.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -300,11 +300,19 @@ Input fields:
 | `input.semantic_field` | stable meaning; unique per capability |
 | `input.argument_name` | the tool argument |
 | `input.resource_type` | only for `resource` |
+| `input.artifact` | optional `ArtifactSpec`, allowed only on `kind: resource`, `resource_type: artifact`. Without it the input is a plain World reference (no bytes, as before 0.9); with it the Host delivers the file content; its `media_types` is a non-empty list of exact MIME types or major wildcards such as `image/*`, `max_bytes` is 1 through `MAX_ARTIFACT_BYTES`, and `delivery` is `inline_base64` |
 | `input.required` | default true |
 | `input.data_class` | see below |
 | `input.requires_provenance` | value inputs that must be grounded |
 | `input.accepted_origins` | `current_user`, `world_resource` |
 | `input.scope` | only `conversation_contact`, section 7 |
+
+Artifact input wire value: `{artifact_ref, sha256, media_type, byte_size, name, content_base64}`. The
+agent supplies only the artifact reference. The Host resolves it within the authorized turn and adds
+the bytes as `content_base64` for preview and execution tool calls. Use
+`src/nutria_plugin/artifacts.py::read_artifact_argument` before any effect; it returns an
+`ArtifactPayload` with decoded `content: bytes`. The content-free `ArtifactDescriptor` contains
+`artifact_ref`, `sha256`, `media_type`, `byte_size` and `name`.
 
 `data_class` values: `non_personal`, `business_resource_identifier`, `operational_identifier`,
 `personal_identifier`, `personal_content`, `special_category`. The Host restores protected personal
@@ -323,7 +331,12 @@ Argument design:
 - `output.result_path` (`.items`, `.shipment`) must exist in every successful result; `output.many`
   requires a list; produced objects must contain the provider's `identity_fields`. Output fields:
   `output.result_path`, `output.resource_type`, `output.output_name`, `output.many`,
-  `output.data_class`.
+  `output.data_class`, and `output.artifact` (the same `ArtifactSpec`, only on `resource_type: artifact`).
+  With `output.artifact` the plugin returns file objects `{name, media_type, byte_size, sha256,
+  content_base64}` (a list when `output.many: true`), the Host checks them against the spec, stores them
+  and shows the model only the reference; `src/nutria_plugin/artifacts.py::artifact_output` builds one
+  and `src/nutria_plugin/artifacts.py::verify_artifact_output` checks one. Without it an artifact output
+  is a plain reference.
 
 ### 4.4 Reads
 
@@ -395,9 +408,14 @@ Rules for `arguments` (`src/nutria_plugin/prepared_preview.py::check_prepared_pr
 - you may add subfields or resolved values for arguments the caller did not supply;
 - a default you fill into a supplied-empty argument must be named in
   `capability.provider_default_arguments`.
+- for an artifact input, echo the same descriptor (`artifact_ref`, `sha256`, `media_type`,
+  `byte_size`, `name`) and omit `content_base64`. The Host strips content before freezing the
+  prepared action; `PREVIEW_ARTIFACT_CONTENT_FROZEN` reports an echoed payload. A changed descriptor,
+  including another `sha256`, is a changed supplied value.
 
 The arguments are also what the approver reads (the Host renders them), so freeze every value that
-changes the effect: exact IDs, amounts, dates, addresses. Never resolve targets by name at execution.
+changes the effect: exact IDs, amounts, dates, addresses. For artifacts, approval shows the file name,
+size and a short SHA-256; it does not show or freeze file content. Never resolve targets by name at execution.
 Do not return a null object under a declared `result_path` to a test that calls
 `validate_capability_result`: check previews with `validate_operation_facts`.
 
@@ -611,7 +629,13 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 |---|---|
 | `validate_plugin_dir(dir)` | manifest and files are valid |
 | `check_prepared_preview(capability, input_schema, requested, snapshot)` | preview is the exact re-executable call (returns violation codes) |
-| `PREVIEW_CONFORMANCE_VECTORS`, `RECEIPT_CONFORMANCE_VECTORS` | shared cases both sides run |
+| `PREVIEW_CONFORMANCE_VECTORS`, `RECEIPT_CONFORMANCE_VECTORS`, `ARTIFACT_OUTPUT_CONFORMANCE_VECTORS` | shared preview, receipt and artifact-output cases both sides run |
+| `ArtifactDescriptor`, `ArtifactPayload`, `artifact_descriptor(value)` | validate and strip content from a descriptor |
+| `read_artifact_argument(value, spec)` | strictly decode and check bytes, `sha256`, `byte_size`, `max_bytes`, and `media_types` before an effect |
+| `media_type_accepted(media_type, accepted)` | match exact MIME types and major wildcards |
+| `artifact_output(name, media_type, content)` | build a hashed and base64-encoded artifact output |
+| `verify_artifact_output(value, spec)`, `ArtifactFile` | check one returned file against `output.artifact`; returns its content-free facts |
+| `ArtifactError.code` (`ArtifactErrorCode`) | stable errors for inputs and outputs: `ARTIFACT_MISSING_CONTENT`, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_SIZE_MISMATCH`, `ARTIFACT_TOO_LARGE`, `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, `ARTIFACT_MALFORMED` |
 | `assert_server_receipt_bindings(tools, previews)` | every host-controlled tool returns its receipt |
 | `assert_receipt_bindings`, `check_receipt_bindings` | one preview |
 | `assert_host_preserves_receipt` | an adapter keeps the receipt |
@@ -635,6 +659,10 @@ Required test set (see `MRW:tests/`):
    messages that contain the success words.
 6. Audience: the exact set of public capabilities, and scope enforcement against a second contact.
 7. No secret appears in results or logs.
+8. Artifact input tests cover valid PDF/PNG bytes, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_TOO_LARGE`,
+   `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, and a preview that echoes the descriptor without
+   `content_base64`; output tests cover a valid artifact and wrong SHA-256, wrong size, oversize, and
+   missing content.
 
 Fake provider pattern: replace the single transport function of your server
 (`_gateway_request`, `_soap_call_sagec` in `MRW:mcp_server/server.py`) with a recording fake, or inject
@@ -672,7 +700,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.8.0,<0.9`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.9.0,<0.10`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -716,7 +744,7 @@ installs (`Host:src/api/routers/admin_plugins.py`). Signature checking is warn-o
 configure secrets and settings, enable, add the connection id to the agent's `allowed_connections`, and
 restart the API if you installed by CLI while it was running (to verify whether a restart is needed for
 your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml` pins
-`nutria-plugin>=0.8.0,<0.9`).
+`nutria-plugin>=0.9.0,<0.10`).
 
 ### 11.3 Live-test checklist
 
@@ -741,7 +769,7 @@ your case). The Host must run an SDK that accepts your manifest (`Host:pyproject
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.8.0,<0.9` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.9.0,<0.10` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the
@@ -821,6 +849,10 @@ waybill. Unproven confirmation → `mutation: uncertain`, target `missing_effect
 
 **9. Tests.** SDK vectors; realistic examples taken from production failures; every optional argument
 sent empty and null; receipt present for every host-controlled tool; facts validated per capability.
+
+**Artifact output.** For the SDK 0.9.0 contract, MRW `get_label` will return the label PDF as a
+`resource_type: artifact` output. The result carries its name, MIME type, byte size, SHA-256 and
+base64 content; the Host validates and stores it, then exposes an artifact reference.
 
 ## 15. Documents that disagree with the code
 
