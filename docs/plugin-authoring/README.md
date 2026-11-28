@@ -824,12 +824,11 @@ sent empty and null; receipt present for every host-controlled tool; facts valid
 
 ## 15. Documents that disagree with the code
 
-Follow the code. The four SDK document rows were corrected on 2026-11-28. The remaining rows concern Host
-documents and are delegated to the Host owner/orchestrator.
+Follow the code. As of 2026-11-28 no known disagreement is open: the SDK documents and the Host plugin quick reference
+and testing guide were corrected. Add a row here when you find a new one, and fix it in a separate change.
 
 | Document | Claim | Code |
 |---|---|---|
-| `Host:docs/PLUGIN_QUICK_REFERENCE.md`, `Host:docs/PLUGIN_TESTING_GUIDE.md` | SDK 0.6.0; flag `--enable-after-install` | `Host:pyproject.toml` pins 0.8.0; `Host:nutria.py` uses `--plugin-enable-after-install`. Corrected in the Host branch `chore/plugins-phase0`; remove this row once it reaches the deploy branch |
 
 ## 16. Keeping this guide true
 
