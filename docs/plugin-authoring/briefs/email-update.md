@@ -1,34 +1,30 @@
 # Brief: update the email plugin (`nutria-email`)
 
-Written 2026-11-27 for a session with no memory of earlier work. Read first:
+Written 2026-11-28 for a session with no memory of earlier work. Read first:
 [the authoring guide](../README.md) (sections 4–8 and 10–12), `docs/reviewable-actions.md`, and in the
 plugin repository `plugin:docs/roadmap.md`, `plugin:CHANGELOG.md`, `plugin:mcp_server/server.py`.
 
 ## Goal
 
-Bring `nutria-email` up to the current contract (SDK 0.8.0), make every send report honest facts, and
-then add several mailboxes with personal accounts for agents.
+Keep `nutria-email` aligned with SDK 0.8.0, make every send report honest facts, and then consider
+several mailboxes with personal accounts for agents. The repository repair is complete; the remaining
+work is plugin behavior and later feature planning.
 
-The owner asked to "update the email plugin" without listing features. The scope below comes from the
-repository roadmap (decided 2026-10-30) and from defects read in the code. **Confirm scope and phases
-with the owner before starting phase B.**
+The scope below comes from the repository roadmap and defects read in the code. **Confirm scope and
+phases with the owner before starting phase B.**
 
 ## Repository and branch
 
-- `/home/alejandro/Proyectos/nutria-email` (`github.com/AlRos14/nutria-email`).
-- Newest source: branch `codex/contract-vnext`, 0.9.2, same `server.py` as the packaged and locally
-  installed 0.9.2. `main` is at 0.8.6: do not branch from it.
-- Create `feat/email-0.10` from `codex/contract-vnext` in a new worktree. Check `git log` first in case
-  something newer exists. No push, tag or install without the owner.
+- `/home/alejandro/Proyectos/nutria-email` (`github.com/AlRos14/nutria-email`), main/tag `v0.9.2`.
+- `main` is the source branch. The repaired `pyproject.toml` and `uv.lock` pin SDK 0.8.0.
+- The repository no longer tracks local `.state/` data and ignores `.state/`. These repairs are complete; do not
+  repeat them. Create future work from `main` and check its current tag before changing code.
 
 ## Phase A: hardening (no new capability)
 
-1. Restore `pyproject.toml` and `uv.lock`: commit `b982192` emptied them; recover from `1b54a6e`
-   (`git show 1b54a6e:pyproject.toml`), set the version, pin `nutria-plugin>=0.8.0,<0.9`, relock.
-   Make the version equality check in CI pass.
-2. Stop tracking `mcp_server/.state/emails.db` and ignore `.state/`. Check its history for real mail
-   data and tell the owner if there is any (do not rewrite history yourself).
-3. Every outcome of `send_notification_email`, `send_email`, `send_resolved_email_reply` returns
+Repository and `.state/` cleanup are done. The behavior work still open is:
+
+1. Every outcome of `send_notification_email`, `send_email`, `send_resolved_email_reply` returns
    `operation_facts` (guide 5.6):
 
 | Situation | Facts |
@@ -43,10 +39,17 @@ with the owner before starting phase B.**
 | same key failed definitively | `failed`; a new approval creates a new key |
 | same key, different payload | `failed` / `none` |
 
-4. Move `server.quit()` out of the send's error path. Give the ledger an explicit `unknown` status.
-5. Add a read capability `email.delivery.inspect` that looks up a key or Message-ID in the ledger, audit
+2. Move `server.quit()` out of the send's error path. Give the ledger an explicit `unknown` status.
+3. Add a read capability `email.delivery.inspect` that looks up a key or Message-ID in the ledger, audit
    table and Sent folder. It never sends.
-6. Keep reviewable actions and capability ids unchanged.
+4. Keep reviewable actions and capability IDs unchanged.
+
+## Attachments — planned for SDK 0.9
+
+Email attachments are planned to use the SDK 0.9 artifact handling. That contract is planned and is not available in
+SDK 0.8.0. Do not add an attachment field to the current manifest or put file bytes/base64 into ordinary tool
+arguments or results. Implement attachment delivery only after the SDK and Host artifact path are released and
+verified.
 
 ## Phase B: several mailboxes and personal accounts
 
@@ -83,7 +86,7 @@ Open design points, to settle with the owner and verify in the Host before codin
 - Where a long-running poller lives (the stdio server starts on demand) is an open question; see how the
   WhatsApp plugin runs its producer and supervisor before choosing.
 
-Not in scope: public audience, attachments, calendar, marketing campaigns.
+Not in scope: public audience, calendar, marketing campaigns.
 
 ## External facts: to verify against official documentation
 

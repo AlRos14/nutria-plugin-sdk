@@ -1,188 +1,89 @@
 # CLI Reference
 
-The `nutria-plugin` CLI is the primary tool for plugin development.
+Run `nutria-plugin` from the environment that has the SDK version pinned by the plugin project. The CLI is defined in
+`src/nutria_plugin/cli.py`; source validation and packing are implemented in `src/nutria_plugin/packaging.py`.
 
-## Installation
+## `nutria-plugin new`
 
-```bash
-uv add nutria-plugin
-```
-
----
-
-## `nutria-plugin new` — Scaffold a plugin
-
-Create a new plugin directory with the standard structure.
+Create a starter plugin directory:
 
 ```bash
 nutria-plugin new <id> [--name <display-name>] [--dir <target-dir>]
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `id` | Plugin ID (lowercase, hyphens allowed, e.g. `my-plugin`) |
-| `--name` | Display name. Defaults to title-cased `id` |
-| `--dir` | Target directory. Defaults to `<id>/` in the current directory |
+`id` is required. `--name` defaults to the ID; `--dir` defaults to a directory named after the ID. The scaffold
+contains a schema 6.0 manifest and creates the component directories. Its starter manifest declares
+`declarative_api`; for a packaged MCP plugin, change `runtime_types` and add the server and connection file. The
+scaffold command fails if the target directory already exists.
 
-**Examples:**
+## `nutria-plugin validate`
 
-```bash
-# Scaffold in ./my-crm-plugin/
-nutria-plugin new my-crm-plugin
-
-# Custom name and directory
-nutria-plugin new my-crm-plugin --name "My CRM Plugin" --dir ~/plugins/my-crm
-```
-
-**Created structure:**
-
-```
-<dir>/
-  plugin.json          # pre-filled manifest
-  README.md
-  connections/         # empty — add your connection JSON files
-  skills/              # empty — add your SKILL.md subdirectories
-  context_docs/        # empty — add your Markdown reference docs
-  specs/               # empty — add OpenAPI/WSDL files
-  hooks/hooks.json     # empty hooks array
-  settings.schema.json # empty JSON Schema
-  assets/              # empty
-```
-
----
-
-## `nutria-plugin validate` — Validate a plugin
-
-Validate a plugin directory (does not pack).
+Validate a source directory without producing a ZIP:
 
 ```bash
 nutria-plugin validate [<dir>]
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `dir` | Plugin directory to validate. Defaults to `.` |
+The directory defaults to `.`. Validation checks `plugin.json`, declared admin schema assets, source symlinks and
+allowed file extensions. It does not require a connection file or a skill. It also does not parse skill frontmatter;
+`nutria-plugin pack` validates skill files in the resulting bundle.
 
-**Exit codes:** `0` = valid, `1` = one or more errors found.
+Exit code `0` means no errors were found; `1` means validation failed.
 
-**Output:**
+## `nutria-plugin pack`
 
-```bash
-$ nutria-plugin validate my-plugin/
-OK
-
-$ nutria-plugin validate broken-plugin/
-Validation errors:
-  - invalid plugin.json: version must use semantic versioning
-  - invalid plugin.json: remote_endpoints[0] targets a private/internal address
-```
-
-Validation checks:
-- All `plugin.json` fields (see [manifest.md](manifest.md))
-- Required files present (`plugin.json`, at least one connection or skill)
-- Admin extension and admin flow schema files exist and contain valid JSON objects
-- No hidden files in the directory
-- No symlinks
-
----
-
-## `nutria-plugin pack` — Validate and pack a ZIP
-
-Validate the plugin and produce a distributable ZIP archive.
+Validate source files and write a plugin ZIP:
 
 ```bash
 nutria-plugin pack [<dir>] [--output <path>] [--key <pem-file>]
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `dir` | Plugin directory to pack. Defaults to `.` |
-| `--output`, `-o` | Output ZIP path. Defaults to `<id>-<version>.zip` in the current directory |
-| `--key` | Path to a PEM private key file. If provided, the manifest is signed before packing |
+The directory defaults to `.`. Without `--output`, the ZIP is named `<plugin-id>-<version>.zip` in the current
+directory. `--output` also has the short form `-o`. `--key` signs the manifest before packing and updates
+`plugin.json` in the source directory.
 
-**Examples:**
+The packer excludes hidden paths, bytecode caches, developer directories (`docs/`, `tests/`, `.github/`, and examples),
+root build files and ZIP files. It also excludes root requirements files and `mcp_server/requirements.txt`, and rejects
+source symlinks or disallowed extensions. The archive is written with DEFLATE compression and then checked by the bundle validator, including its
+manifest, paths, size, extensions and skill frontmatter. Pack outside the source tree when the ZIP would otherwise be
+included in a later build.
 
-```bash
-# Pack to default name (my-plugin-0.1.0.zip)
-nutria-plugin pack my-plugin/
+## `nutria-plugin sign`
 
-# Custom output path
-nutria-plugin pack my-plugin/ --output dist/my-plugin-0.1.0.zip
-
-# Sign and pack
-nutria-plugin pack my-plugin/ --key my-signing-key.pem --output dist/my-plugin-0.1.0.zip
-```
-
-**What pack does:**
-1. Runs full validation — aborts on any error
-2. Collects all files, skipping hidden files and checking extensions
-3. Rejects symlinks
-4. Writes a ZIP with stored (non-compressed) entries and safe paths
-5. Optionally signs the manifest before writing
-
----
-
-## `nutria-plugin sign` — Sign a manifest in-place
-
-Sign an existing `plugin.json` file. Modifies the file by adding or updating
-the `signature` field.
+Sign a manifest in-place:
 
 ```bash
 nutria-plugin sign [<manifest>] --key <pem-file>
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `manifest` | Path to `plugin.json`. Defaults to `plugin.json` in the current directory |
-| `--key` | Path to the PEM private key file (required) |
+The manifest defaults to `plugin.json`. `--key` is required. Signing changes the manifest; it does not create a ZIP.
 
-**Example:**
+## `nutria-plugin keygen`
 
-```bash
-nutria-plugin sign plugin.json --key my-signing-key.pem
-```
-
-Signing does not pack — run `nutria-plugin pack` after signing to produce
-the distributable ZIP.
-
----
-
-## `nutria-plugin keygen` — Generate a signing key pair
-
-Generate an ECDSA P-256 key pair for plugin signing.
+Generate an ECDSA P-256 key pair:
 
 ```bash
 nutria-plugin keygen [--out <stem>]
 ```
 
-| Argument | Description |
-|----------|-------------|
-| `--out` | Output file stem. Defaults to `nutria-plugin`. Output path must be within the current directory |
+The output stem defaults to `nutria-plugin`. The command writes `<stem>.pem` and `<stem>.pub.pem`; the resolved output
+path must be within the current working directory. Keep the private key out of Git.
 
-**Output files:**
+## `nutria-plugin migrate`
 
-| File | Contents |
-|------|----------|
-| `<stem>.pem` | PEM-encoded private key — keep secret, never commit |
-| `<stem>.pub.pem` | PEM-encoded public key — distribute to Nutria instances |
-
-**Example:**
+Migrate a schema 5.0 manifest to 6.0 and print items that need review:
 
 ```bash
-nutria-plugin keygen --out acme-publisher
-# Private key: acme-publisher.pem
-# Public key:  acme-publisher.pub.pem
+nutria-plugin migrate [<manifest>]
 ```
 
-**Security note:** The output path is resolved and must be within the current
-working directory. Path traversal in `--out` is rejected.
-
----
+The manifest defaults to `plugin.json`. The command edits that file and removes its old signature. Review the output
+and sign again if needed. Only schema 5.0 manifests can be migrated by this command.
 
 ## Exit codes
 
 | Code | Meaning |
-|------|---------|
-| `0` | Success |
-| `1` | Validation error, signing error, or unexpected failure |
-| `2` | CLI usage error (invalid arguments) |
+|---:|---|
+| `0` | Command succeeded. |
+| `1` | Validation, signing, packaging, or other command error. |
+| `2` | CLI usage error reported by `argparse`. |

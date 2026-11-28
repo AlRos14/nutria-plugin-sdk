@@ -57,16 +57,18 @@ from nutria_plugin import (
 
 raw = Path("plugin.zip").read_bytes()
 manifest = load_plugin_bundle(raw)
-warnings = validate_zip(raw)
+errors = validate_zip(raw)
 extract_plugin_bundle(raw, Path("installed/plugin"))
 
-scaffold_plugin("my-plugin", "My Plugin", Path("."))
+scaffold_plugin(Path("my-plugin"), "my-plugin", "My Plugin")
 errors = validate_plugin_dir(Path("my-plugin"))
 archive = pack_plugin(Path("my-plugin"), Path("dist/my-plugin.zip"))
 ```
 
-Unsafe bundles raise `PluginBundleError`; invalid source directories or pack
-operations raise `PackagingError`.
+`validate_zip(raw)` returns a list of validation errors; an empty list means the
+ZIP passed the structural checks. `validate_plugin_dir(...)` also returns a
+list of errors. Unsafe bundles raise `PluginBundleError`; pack operations that
+cannot produce a valid bundle raise `PackagingError`.
 
 ## Signing
 

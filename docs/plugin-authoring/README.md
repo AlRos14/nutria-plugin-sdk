@@ -12,11 +12,11 @@ bottom once, then your brief in [briefs/](briefs/). The existing plugins are lis
 |---|---|
 | `src/nutria_plugin/…`, `docs/…`, `tests/…` (no prefix) | this SDK; checked by `tests/test_authoring_guide_drift.py` |
 | `Host:path` | ChatBotNutralia (`/home/alejandro/Proyectos/ChatBotNutralia`), read-only for plugin work |
-| `MRW:path` | `mrw-shipping-plugin` at 0.8.9-beta, branch `fix/n-confirm-receipt`, checked out at `/home/alejandro/Proyectos/_worktrees/mrw-n` (the main checkout is older) |
+| `MRW:path` | `mrw-shipping-plugin` at 0.8.9-beta, tag `v0.8.9-beta`; `main` is the source branch |
 | `plugin:path` | a file inside your own plugin repository |
 
-`Host:` and `MRW:` citations are **not** checked by any test. They were read on 2026-11-27 (Host at commit
-`107590dd`). Re-open the file before relying on a detail.
+`Host:` and `MRW:` citations are **not** checked by any test. They were re-read on 2026-11-28. Re-open the file
+before relying on a detail.
 
 When this guide and another document disagree, the code wins. Known disagreements are listed in
 [section 15](#15-documents-that-disagree-with-the-code).
@@ -232,10 +232,9 @@ unless the brief says otherwise**: only your own code can produce previews, fing
 
 ### 3.3 Dependencies
 
-The ZIP installs nothing. Imports must resolve in the Host environment (`Host:pyproject.toml`
-dependencies include `httpx`, `lxml`, `pydantic`, `mcp`, `pyyaml`, `requests`, `cryptography`,
-`nutria-plugin`). `zeep` is **not** there, whatever `docs/security.md` says. A new dependency is a Host
-change and needs the owner.
+The ZIP installs nothing. Imports must resolve in the Host environment (`Host:pyproject.toml` lists
+`httpx`, `lxml`, `pydantic`, `mcp`, `pyyaml`, `requests`, `cryptography` and `nutria-plugin`; it does not
+list `zeep`). A new dependency is a Host change and needs the owner.
 
 ## 4. Capabilities
 
@@ -743,8 +742,8 @@ your case). The Host must run an SDK that accepts your manifest (`Host:pyproject
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
 - SDK: schema `6.0` only. Pin `nutria-plugin>=0.8.0,<0.9` and **refresh the lock**. A loose floor with
-  an old lock makes CI validate older rules than the Host enforces (in 2026-11 the MRW, WhatsApp and
-  Trello repositories lock 0.6.1 while the Host runs 0.8.0).
+  an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
+  repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the
   changelog, relock, validate, run tests, repack.
 - Upgrade order for a new contract feature: SDK release → Host upgrade → plugin release.
@@ -825,17 +824,12 @@ sent empty and null; receipt present for every host-controlled tool; facts valid
 
 ## 15. Documents that disagree with the code
 
-Follow the code. Fix these in a separate change.
+Follow the code. The four SDK document rows were corrected on 2026-11-28. The remaining rows concern Host
+documents and are delegated to the Host owner/orchestrator.
 
 | Document | Claim | Code |
 |---|---|---|
-| `docs/connection-types.md` | connection files use `runtime`, `base_url`, `secret`; tools are `conn_<plugin>--<connection>__<tool>` | Host requires `type`, `endpoint`, `env_var`; tools are `conn_<connection>__<tool>` |
-| `docs/security.md` | statuses `UNTRUSTED`/`UNSIGNED`; deterministic signatures; extensions `.pdf .xsd .csv` | `src/nutria_plugin/signing.py` has `VERIFIED`, `MISSING`, `INVALID`; `src/nutria_plugin/bundle.py` has another extension list |
-| `docs/security.md` | `zeep` in the standard runtime | not in `Host:pyproject.toml` |
-| `docs/cli.md` | stored ZIP entries; validate needs a connection or skill; no `migrate` | deflated; no such check; command exists |
-| `docs/python-api.md` | `scaffold_plugin("my-plugin", "My Plugin", Path("."))`; `validate_zip` returns warnings | signature is `(target_dir, plugin_id, name)`; returns errors |
-| `Host:docs/PLUGIN_QUICK_REFERENCE.md`, `Host:docs/PLUGIN_TESTING_GUIDE.md` | SDK 0.6.0; flag `--enable-after-install` | 0.8.0; `--plugin-enable-after-install` |
-| `Host:AGENTS.md` | schema 5.0 | 6.0 |
+| `Host:docs/PLUGIN_QUICK_REFERENCE.md`, `Host:docs/PLUGIN_TESTING_GUIDE.md` | SDK 0.6.0; flag `--enable-after-install` | `Host:pyproject.toml` pins 0.8.0; `Host:nutria.py` uses `--plugin-enable-after-install`. Corrected in the Host branch `chore/plugins-phase0`; remove this row once it reaches the deploy branch |
 
 ## 16. Keeping this guide true
 

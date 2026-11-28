@@ -1,124 +1,108 @@
-# Brief: Correos shipping plugin
+# Brief: Correos parcel-shipping plugin
 
-Written 2026-11-27 for a session with no memory of earlier work. Read first:
-[the authoring guide](../README.md) (especially sections 5, 6 and 14),
-in `/home/alejandro/Proyectos/nutralia-shipping/`: `AGENTS.md`, `README.md`,
-`nutralia-shipping/docs/operations.md`, `nutralia-shipping/docs/capabilities.md` and
-`nutralia-shipping/docs/governance.md`; and the MRW plugin as the model.
+Written 2026-11-28. Read the [authoring guide](../README.md), the shipping contracts and operating rules in
+`/home/alejandro/Proyectos/nutralia-shipping/`, and the Correos implementation in
+`/home/alejandro/Proyectos/woocommerce-mrw-integration/` before starting plugin work. Those reference repositories
+are read-only for this task.
 
-## Goal
+## Owner decisions
 
-A Nutria plugin for Correos (Spain's postal service): track, preregister, label and cancel parcels.
+- The product is **Correos paquetería**. The owner has a Correos contract and API access.
+- Build one Nutria plugin for Correos. Port the WooCommerce integration's preregister create/read/cancel, label, and
+  Trackpub tracking flows. Trackpub uses its own Developer Portal application credentials, separate from the
+  preregister/Labels application credentials.
+- The future shared shipping family will be implemented by this plugin. Shared shipping logic such as address and
+  package normalization and tracking snapshots belongs in a shipping kit in `nutralia-shipping`; the pack step will
+  copy the pinned kit into the plugin. The SDK and Host do not import the kit.
+- No Host provider selector is planned. Company context documents state the carrier preference; if the request and
+  context do not choose a carrier, the agent asks.
 
-## Decisions already recorded
+## SDK availability and domains
 
-- One Nutria plugin **per carrier** (`nutralia-shipping/docs/product-boundaries.md`). Do not add Correos
-  to `mrw-shipping`.
-- WooCommerce is the functional reference, Odoo the contrast. Shared semantics live in
-  `nutralia-shipping/contracts/`; declare adoption in `shipping-source.json` (keep it out of the ZIP
-  root: the Host rejects unknown root files, so put it under `docs/` or remove it from the package).
-- That catalogue authorises **no** Correos traffic or credential change.
-- Unknown results are reconciled, never blindly recreated. Delivered means every parcel delivered.
+The shipping family and domain tree are planned for SDK 0.10 and are not available in SDK 0.8.0. The planned domain
+root is `shipping`, with provider subdomain `shipping.correos`; the planned family is `shipping`.
+
+Until that SDK release, use the current manifest schema and `domains: ["external"]`. Do not add a family declaration
+or use `shipping` / `shipping.correos` as if they were current SDK domains. The family is declarative contract data;
+provider-specific API code stays in the plugin, and shared domain code stays in the shipping kit.
 
 ## Repository
 
-New: `/home/alejandro/Proyectos/correos-shipping-plugin`, branch `feat/initial`, plugin id
-`correos-shipping`, connection id `correos`. No push, publication or install without the owner.
+Planned repository: `/home/alejandro/Proyectos/correos-shipping-plugin`; plugin ID `correos-shipping`, connection ID
+`correos`. Keep build output outside the source tree. The port should cover:
 
-## Existing implementations (read-only reference)
+- Preregister create (`POST /delivery`), read (`POST /delivery/package`) and cancellation by package or expedition.
+- Label printing through the Correos Labels API. The Woo integration implements this in
+  `includes/class-ssd-labels.php`; it sends the package codes and validates the returned PDF.
+- Trackpub v2 tracking through `includes/class-correos-trackpub-service.php`; retain its separate Trackpub application
+  credentials and all-package delivered rule.
 
-- `woocommerce-mrw-integration/includes/class-correos-api-service.php` and
-  `class-correos-trackpub-service.php` (check `git status`: the catalogue notes uncommitted changes).
-- `odoo-shipping-shipment-delivery/services/correos.py` and `odoo-shipping-shipment-delivery/tests/test_correos_service.py`.
-- `nutralia-shipping/contracts/woo-odoo/correos.json`.
+The preregister and Labels client uses Correos Identidad to obtain a bearer token plus Developer Portal application
+credentials. Trackpub has a separate application credential pair and uses the Correos Identidad token. Keep all
+credential values in per-store secrets/settings, never in the repository or ZIP.
 
-## Capability scope
+## Planned capabilities
 
-| Capability | Effect | Approval | Receipt / basis |
-|---|---|---|---|
-| `correos.connection.read` | read (non-mutating probe) | no | — |
-| `correos.shipments.status` (Trackpub) | read | no | — |
-| `correos.shipments.read` (preregistration data per package code) | read | no | — |
-| `correos.labels.read` | read | no | — |
-| `correos.operations.inspect` (local ledger) | read | no | — |
-| `correos.shipments.create` (preregister) | external_write | prepared | `correos.shipment.created` / `confirmed_mutation` |
-| `correos.shipments.cancel` | external_write | prepared | `correos.shipment.cancelled` / `verified_readback`, `targets: all_requested` |
+These are design targets, not a claim that a shipping family or artifact contract exists in SDK 0.8.0:
 
-Later, only if asked: modify a preregistration, pickup points or offices (could be public), collections.
-
-Domains: `orders` or `external`; there is no `correos` domain (adding one needs an SDK and Host release:
-ask the owner). Resource types: `correos.shipment`, `correos.label`.
-
-Audience: internal only. Tracking for `public_customer` is allowed by the SDK only if the output holds no
-personal data and takes no personal input; a tracking number is not proof of identity. Default: not
-public; propose it separately with the exact fields.
-
-## What the existing code does (observed 2026-11-27; verify every item against the official Correos documentation before use)
-
-| Item | Observed |
+| Operation | Intended behavior |
 |---|---|
-| Preregistration base | production `https://api1.correos.es/admissions/preregister/api/v1`; pre-production `https://api1.correospre.es/admissions/preregister/api/v1` |
-| Identity (token) | production `https://apioauthcid.correos.es/Api/Authorize/Token`. **Pre-production differs between sources**: Python uses `apioauthcidpre.correos.es`, PHP uses `apioauthcid.correospre.es`. Resolve this first |
-| Token request | form-encoded client credentials, scope `AP3 LBS RCG` |
-| API headers | `Authorization: Bearer …` plus `client_id` and `client_secret` of a developer-portal application (a second credential pair) |
-| Operations | `POST delivery` (create), `POST delivery/package` (read), `PUT delivery/package` (modify), `POST delivery/annulment`, `POST delivery/annulment/expedition` |
-| Labels | `POST …/support/labels/api/v1/labels/print` returning base64 PDF; A4 or labeller layout |
-| Tracking | production `https://api1.correos.es/support/trackpub/api/v2/search/<code>`, own credentials; no pre-production URL seen |
-| Products | `PADXA`, `PAFXB`, `PAAXD`, `PAGXC` with delivery methods and weight/size limits in the Odoo service |
-| Countries | ES and PT only; Portuguese postcode cut to four digits; Spanish postcode must match the province code |
-| Create response | HTTP success may carry validation errors; success requires package codes |
-| Cancellation | request, then read the packages back (up to three attempts) to prove it; cancelling by expedition code cannot be verified without package codes |
-| Connection probe | read of a sentinel code; 4xx other than 401/403 counts as reachable |
-| Not supported there | cash on delivery |
+| Connection probe | Read-only check of both Identity and preregister credentials. |
+| Shipment read | Read preregistration details by package code. |
+| Tracking read | Read Trackpub events; expose delivered only when every package is delivered. |
+| Shipment create | Prepared preregistration with exact packages, addresses, product and service. |
+| Shipment cancel | Prepared cancellation with package-level verification; report partial or unknown outcomes honestly. |
+| Label | Print the requested Correos PDF and return it through the future SDK artifact output contract. |
 
-Unknown, to verify against the official docs: onboarding and contract requirements; rate limits; token
-lifetime; whether create accepts any idempotency or unique client reference; **how to find a shipment
-after a create timeout** (reading needs package codes: this decides the reconciliation design; if there
-is no way, the plugin must report uncertain and send the operator to the Correos portal); cancellation
-time limits; tracking event codes and which one means delivered; label retention; changes to these APIs.
+For SDK 0.8.0, a label PDF cannot be returned as an artifact. The SDK 0.9 artifact input/output work is planned, not
+released. Do not put base64 PDF data in a tool result or promise a downloadable file before that contract is available.
+The product does not require a public download URL.
 
-## Design requirements
+The future `shipping` family is planned to cover create, cancel, tracking with a delivered fact, labels, and confirm
+where Correos supports it. It will be added only after the SDK family mechanism and domains are released; do not add
+planned manifest fields to the current plugin manifest.
 
-- One normaliser for preview and execution; preview echoes supplied arguments (`""`, `null`, `[]`).
-- Weight and dimensions are asked for, never invented or reused. Units are converted once
-  (existing code sends grams and millimetres: verify).
-- Sender data and contract numbers are settings or secrets; consumed ones are bound in the state
-  fingerprint, so a settings change invalidates pending previews.
-- Environment setting `pre`/`production`, shown in every preview summary; default `pre`.
-- Local ledger claimed before create; put the action key into a client reference if the API has one.
-- Create returns shipment code and all package codes in `provider_receipt` and targets.
-- Cancel: per-package targets; partial cancellation stays partial.
-- Labels: the MRW plugin returns only availability, and no way for a plugin to hand a PDF to the Host was
-  verified. **Check how the Host can receive a file** (artifacts) before promising downloads; do not put
-  base64 PDFs into tool results. Never store labels permanently by default.
-- Never fall back from Correos to another carrier.
+## Porting references
 
-Secrets: `CORREOS_IDENTITY_CLIENT_ID`, `CORREOS_IDENTITY_CLIENT_SECRET`, `CORREOS_CLIENT_ID`,
-`CORREOS_CLIENT_SECRET`, `CORREOS_TRACKPUB_CLIENT_ID`, `CORREOS_TRACKPUB_CLIENT_SECRET`; contract,
-client and labeller numbers as secrets or settings (owner decides). Tracking must be usable only when its
-credentials exist (optional secrets, clear failure).
+- `nutralia-shipping/contracts/woo-odoo/correos.json` records preregister endpoints and country scope;
+  `nutralia-shipping/contracts/woo-odoo/labels.json` records PDF layout and response checks.
+- `woocommerce-mrw-integration/docs/correos/` records current endpoint and product notes.
+- `includes/class-correos-api-service.php` implements preregister create/read/cancel, product limits, and ES/PT
+  address handling.
+- `includes/class-correos-trackpub-service.php` implements production Trackpub v2 reads and all-package delivery
+  detection.
+- `woocommerce-mrw-integration/includes/class-ssd-labels.php` implements the Correos Labels request and PDF
+  validation. The Woo `woocommerce-mrw-integration/docs/correos/README.md` still lists Labels as out of scope; use
+  the service implementation and shared label contract as the port
+  reference for the approved plugin scope.
 
-## Acceptance tests (offline, fake Correos)
+Do not copy Woo order storage, WordPress settings, or carrier selection logic into the plugin. Keep local idempotency
+and reconciliation in the plugin's own state. Correos does not receive the Host idempotency key: an unknown create
+outcome must be reconciled through available provider data or left uncertain for an operator; never blindly create
+again.
 
-- Guide section 10 in full.
-- Fixtures: success with several packages; HTTP 200 with validation errors; success without package
-  codes (uncertain); token failure (`failed`, nothing sent); timeout and 5xx after create (`uncertain`,
-  one request); cancel verified, cancel partly verified, cancel unverifiable.
-- Product/method compatibility and package limits; ES/PT address rules.
-- Delivered only when all packages are delivered; negative phrases are not delivery.
-- The same synthetic cases as the shared contract where they apply
-  (`nutralia-shipping/checks/check_sources.py` for catalogue integrity).
+## Provider details to preserve and verify
 
-## Live test (owner approval, pre-production credentials)
+- Preregister bases are `https://api1.correos.es/admissions/preregister/api/v1/` in production and
+  `https://api1.correospre.es/admissions/preregister/api/v1/` in preproduction.
+- Identity token paths are documented in the Woo reference for both environments. Trackpub is currently documented
+  only for production; keep it unavailable in preproduction until Correos confirms a preproduction endpoint.
+- Preregister and cancellation HTTP success is not sufficient. Inspect provider response fields and read packages
+  back to prove cancellation. An expedition cancellation without package codes cannot be verified.
+- The Woo reference supports Spain and Portugal under its configured domestic product rules. Portugal's Correos
+  postcode payload uses the first four digits; Spanish postcodes must match the province code.
+- Supported products and delivery methods are listed in
+  `woocommerce-mrw-integration/docs/correos/products.md`; validate each product's package count, weight and
+  dimensions before preview and execution.
+- Keep the Trackpub snapshot PII-minimal. Do not store or return raw Trackpub recipient data.
 
-Guide 11.3 on `pre`: probe, create a synthetic parcel, read it, print the label if possible, cancel it,
-verify. Production: one real parcel the owner chooses to ship or immediately cancel, with the owner
-present; check it in the Correos portal. Never send test data containing real customers.
+## Acceptance and live work
 
-## Risks
+Offline tests use realistic preregister, Labels, and Trackpub fixtures. Cover HTTP 200 validation errors, create
+without package codes, timeout after create, cancellation followed by readback, mixed package cancellation, invalid
+PDF responses, all-package delivery, and secret redaction. Run the SDK conformance suite and exact-package Host
+acceptance after the relevant SDK contracts are released.
 
-- A preregistration can be billable or create a real shipment: confirm with the contract.
-- Duplicate parcels after an unknown result.
-- Two other systems (Woo, Odoo) create Correos shipments for the same orders: agree which one creates, to
-  avoid double shipping.
-- Addresses and phones are personal data: classify and keep out of logs.
+Any live API call or shipment creation needs the owner's current approval. Begin in preproduction. Trackpub remains
+production-only until its preproduction endpoint is confirmed. Never test with real customer details; follow guide
+11.3 before any production test.

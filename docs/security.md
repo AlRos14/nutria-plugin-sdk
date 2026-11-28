@@ -1,277 +1,99 @@
 # Security — Signing, Trust, and ZIP Safety
 
+This document describes the behavior implemented by SDK 0.8.0. Host-specific behavior is labelled with
+`Host:`.
+
 ## Plugin signing
 
-Signing lets Nutria administrators verify that a plugin ZIP was produced by a
-trusted publisher and has not been tampered with after publication.
+Signing places an ECDSA P-256 signature in `plugin.json`. The SDK serializes the manifest as JSON with sorted keys,
+no optional whitespace and ASCII escaping, omits the `signature` field from the signed payload, hashes with SHA-256,
+and stores the DER signature as hex. The SDK does not specify RFC 6979 or promise identical signature bytes across
+signing runs. The signature covers the manifest payload; it is not a signature over every ZIP entry.
 
-Signing is optional but strongly recommended for plugins distributed to
-third-party Nutria instances.
-
-### How it works
-
-1. The publisher generates an ECDSA P-256 key pair.
-2. Before packing, the manifest fields are serialized to a canonical JSON
-   representation (alphabetically sorted keys, no whitespace) and the
-   `signature` field is excluded.
-3. The SHA-256 digest of that payload is signed with the private key using
-   deterministic ECDSA (RFC 6979).
-4. The DER-encoded signature is hex-encoded and stored in `plugin.json`
-   as the `signature` field.
-5. At install time, Nutria verifies the signature against the list of trusted
-   public keys configured by the administrator.
-
-### Generating a key pair
+Generate a key pair:
 
 ```bash
 nutria-plugin keygen --out my-publisher-key
-# Private key: my-publisher-key.pem     ← store securely, never commit
-# Public key:  my-publisher-key.pub.pem ← distribute to Nutria instances
+# Private key: my-publisher-key.pem
+# Public key:  my-publisher-key.pub.pem
 ```
 
-The private key is a PEM-encoded ECDSA P-256 key. Keep it secret.
-The public key is the corresponding PEM-encoded public key to be
-registered with each Nutria instance that will accept your plugins.
-
-### Signing a manifest
-
-Sign in-place (modifies `plugin.json`):
+Sign a manifest in-place, or sign while packing:
 
 ```bash
 nutria-plugin sign plugin.json --key my-publisher-key.pem
-```
-
-Sign during pack (signs and packs in one step):
-
-```bash
 nutria-plugin pack . --key my-publisher-key.pem --output my-plugin-0.1.0.zip
 ```
 
-### Registering trusted keys on a Nutria instance
+The trusted public keys are configured through `NUTRIA_PLUGIN_TRUSTED_KEYS`, a JSON array of PEM strings. A malformed
+value raises an error. The SDK's `SignatureStatus` values are:
 
-Set the `NUTRIA_PLUGIN_TRUSTED_KEYS` environment variable to a JSON array
-of PEM public key strings (newlines as `\n`):
+| Status | Meaning |
+|---|---|
+| `VERIFIED` | Signature matches at least one configured trusted key. |
+| `MISSING` | No signature is present, or no trusted keys are configured. |
+| `INVALID` | The signature is malformed or matches none of the configured trusted keys. |
 
-```bash
-export NUTRIA_PLUGIN_TRUSTED_KEYS='[
-  "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...\n-----END PUBLIC KEY-----"
-]'
+The Host also has `UNVERIFIABLE` for a present signature when no trusted keys are configured. Its current install
+policy records signature results and continues in warn-only mode, including for invalid signatures
+(`Host:src/personas/plugins/signing.py`, `Host:src/personas/plugins/service.py`).
+
+## ZIP contents and limits
+
+The SDK allowlist is defined in `src/nutria_plugin/bundle.py`:
+
+```text
+.json .md .txt .html .htm .png .jpg .jpeg .gif .svg .ico .xml .wsdl .yaml .yml
 ```
 
-### Signature verification behaviour
+Files with no extension are allowed. `.py` files are allowed under `mcp_server/` for `remote_mcp` bundles. Other
+extensions are rejected, including `.pdf`, `.xsd` and `.csv` in SDK 0.8.0. The packer skips root requirements files
+and `mcp_server/requirements.txt`; the ZIP does not install dependencies.
 
-| Situation | Result |
-|-----------|--------|
-| Valid signature, key in trusted list | `SignatureStatus.VERIFIED` |
-| Manifest modified after signing | `SignatureStatus.INVALID` |
-| Signature present but key not trusted | `SignatureStatus.UNTRUSTED` |
-| No signature in manifest | `SignatureStatus.UNSIGNED` |
-| No trusted keys configured | `SignatureStatus.MISSING` |
-
-Nutria instances can be configured to:
-- **Allow unsigned plugins** (default in development)
-- **Require signed plugins** — reject `UNSIGNED` and `MISSING`
-- **Require trusted signatures** — only accept `VERIFIED`
-
----
-
-## ZIP security rules
-
-The SDK enforces these rules both at pack time and at install time.
-
-### Allowed file extensions (allowlist)
-
-Only the following extensions are permitted inside a plugin ZIP:
-
-```
-.json  .md  .yaml  .yml  .txt  .png  .jpg  .jpeg  .svg  .ico
-.pdf  .wsdl  .xsd  .xml  .csv
-```
-
-Any other extension (`.py`, `.js`, `.sh`, `.exe`, `.rb`, `.php`, etc.) is
-rejected. This prevents code injection through plugin installation.
-
-**Exception — `mcp_server/` in `remote_mcp` plugins**: `.py` files are allowed
-inside the `mcp_server/` directory for plugins that declare `remote_mcp` in
-`runtime_types`. All other directories still block `.py`.
-
-**`mcp_server/requirements.txt` is always excluded from ZIPs**: even though
-`.txt` is in the global allowlist, a file named `requirements.txt` directly
-inside `mcp_server/` is silently excluded at pack time. Plugin MCP server
-dependencies must be available in the Nutria server's Python environment
-(installed by the server operator). Bundling a requirements file would create
-a misleading expectation that it is automatically installed — which is a
-critical supply-chain risk in a public plugin marketplace. See
-[Dependency management](#dependency-management) below.
-
-### Path safety
-
-- No absolute paths (e.g. `/etc/passwd`)
-- No path traversal components (`..` in any segment)
-- No empty path segments
-
-These are checked on the normalized `PurePosixPath` representation.
-
-### No hidden files or symlinks
-
-- Files and directories starting with `.` (hidden) are not packed and not
-  accepted in ZIPs.
-- Symlinks in the plugin source directory cause a `PackagingError` at pack time.
-
-### Size limits
+The bundle validator rejects absolute ZIP paths, paths containing `..`, hidden files or directories, and content
+over these limits:
 
 | Limit | Value |
-|-------|-------|
-| Maximum ZIP file size | 20 MB |
-| Maximum uncompressed size (decompression bomb guard) | 100 MB |
+|---|---:|
+| Compressed ZIP size | 20 MB |
+| Total uncompressed size | 100 MB |
 
-The uncompressed size check prevents decompression bomb attacks by checking
-`ZipInfo.file_size` before extraction.
+The packer skips hidden source paths and rejects included source symlinks. The bundle loader also checks that a ZIP
+containing `mcp_server/*.py` declares the `remote_mcp` runtime (`src/nutria_plugin/packaging.py`,
+`src/nutria_plugin/bundle.py`).
 
----
+## Secrets
 
-## Secrets handling
+`required_secrets` and `optional_secrets` contain secret names, never values. Do not put credentials in manifests,
+connection files, skills, context documents, fixtures, logs, or tool results. In the Host, declared values are
+provided to the packaged server as environment variables; see `Host:src/personas/plugins/runtime_env.py`. Keep
+operator-editable, non-secret values in `settings.schema.json`.
 
-**Secrets are never stored in the plugin ZIP.** The `required_secrets` field
-in `plugin.json` contains only secret *names* — the actual values are
-configured after installation by the Nutria administrator.
+## Remote endpoint validation
 
-**Do not:**
-- Put API keys, tokens, or passwords in `plugin.json`
-- Put credentials in connection JSON files
-- Put credentials in SKILL.md or context docs
-- Commit `.env` files to your plugin repository
+The SDK requires `remote_endpoints` to be absolute HTTP or HTTPS URLs. It rejects `localhost`,
+`localhost.localdomain`, and IP literals that are loopback, private, link-local or reserved. It does not resolve DNS
+hostnames during manifest validation (`src/nutria_plugin/manifest.py::PluginManifest`).
 
-**Do:**
-- List secret names in `required_secrets`
-- Reference secret names in connection auth config (e.g. `"secret": "MY_KEY"`)
-- Document required secrets in `README.md` with descriptions
+## Dependencies
 
----
+The plugin ZIP contains files; it does not install Python packages. Imports must be available in the Host runtime.
+Check the current dependency list in `Host:pyproject.toml` before using a package; `zeep` is not listed there. A new
+Host dependency needs an owner-approved Host change. Keep plugin build dependencies in the plugin's own project and
+lock file, outside the ZIP.
 
-## SSRF protection
+## Local state and database access
 
-`remote_endpoints` in `plugin.json` is validated at install time against an
-IP address blocklist:
-
-- Loopback: `127.0.0.0/8`, `::1`
-- Private: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
-- Link-local: `169.254.0.0/16`, `fe80::/10`
-- Reserved ranges
-- `localhost`, `localhost.localdomain`
-
-IP literal URLs that resolve to these ranges are blocked even if they use
-a domain name. Hostname-based URLs are validated at install time but also
-re-checked at runtime by the Nutria execution engine.
-
----
-
-## Supply chain considerations
-
-- Always publish your public key alongside your plugin releases.
-- Use different signing keys for different publishers or environments.
-- Rotate keys periodically; remove revoked keys from `NUTRIA_PLUGIN_TRUSTED_KEYS`.
-- Pin the `nutria-plugin` SDK version in your plugin build tooling.
-- Review connection files and WSDLs from third-party plugins before installing.
-
----
-
-## Dependency management
-
-### Why `mcp_server/requirements.txt` is not supported in plugin ZIPs
-
-If a `requirements.txt` inside `mcp_server/` were auto-installed at plugin
-install time, any publisher (or attacker) could ship arbitrary packages that
-execute code on the host server during `pip install` (via build hooks or
-`setup.py`). This is a **critical** risk on a shared multi-tenant server.
-
-Even with per-plugin venv isolation, `pip install` itself executes untrusted
-Python from package build scripts.
-
-### What to do instead
-
-**As a plugin author:**
-- List your MCP server's dependencies in `requirements.txt` at the **repository
-  root** (not inside `mcp_server/`). This file is excluded from ZIPs and serves
-  as documentation for operators.
-- Write against the Nutria standard runtime where possible. The standard runtime
-  includes: `mcp[cli]`, `httpx`, `pydantic`, `lxml`, `zeep`, and common data
-  libraries. Plugins using only these packages have zero installation overhead.
-
-**As a server operator:**
-- Check the plugin's `requirements.txt` at the repository root before enabling it.
-- Install reviewed extra dependencies into the Nutria server environment through the normal `uv` deployment workflow, translating reviewed entries to explicit `uv add` arguments:
-  ```bash
-  uv add "package>=version"
-  ```
-
-### Planned: per-plugin venv support (marketplace roadmap)
-
-A future release will support `requirements.lock` (hash-pinned) at the plugin
-root for verified marketplace plugins. Installation will use:
-- An isolated per-plugin venv (never modifies the host Python)
-- `--require-hashes --only-binary=:all:` (no build hook execution)
-- Nutria team review of `requirements.txt` before a plugin is listed as
-  "Verified" in the marketplace
-
-Unverified community plugins will continue to require manual operator
-installation of dependencies.
-
----
-
-## Database-backed plugin rules
-
-Plugins that persist local runtime state (for example SQLite caches used by
-MCP servers) should stay dependency-light unless they need the full ORM feature
-set. A plugin may use Python's standard `sqlite3` module instead of SQLAlchemy
-when it keeps the plugin portable and avoids extra supply-chain surface.
-
-### Required rules
-
-- **Use bound parameters for every user- or LLM-controlled value**:
-  `conn.execute("SELECT ... WHERE id = ?", (email_id,))`.
-- **Never interpolate user input into SQL strings** with f-strings,
-  `%` formatting, `.format()`, or string concatenation.
-- **Keep dynamic SQL fragments code-owned**. If optional filters are needed,
-  choose fragments from constants defined by the plugin code and bind all
-  values separately.
-- **Centralize database access** in helper functions or a small repository
-  layer so queries are easy to audit.
-- **Keep local state under `mcp_server/.state/` or `NUTRIA_PLUGIN_STATE_DIR`**
-  and do not package that state in plugin ZIPs.
-- **Do not store secrets in the database** unless the host explicitly provides
-  encrypted secret storage for that purpose.
-
-### Acceptable patterns
+Keep local plugin state under `mcp_server/.state/` or the state directory provided by the Host. Ignore `.state/` in
+Git and never package its contents. Use bound SQL parameters for every user- or model-controlled value:
 
 ```python
 row = conn.execute(
     "SELECT * FROM messages WHERE id = ?",
     (message_id,),
 ).fetchone()
-
-rows = conn.execute(
-    """
-    SELECT *
-    FROM messages
-    WHERE (? = '' OR LOWER(status) = ?)
-    ORDER BY created_at DESC
-    LIMIT ?
-    """,
-    (status, status, limit),
-).fetchall()
 ```
 
-### Forbidden patterns
-
-```python
-conn.execute(f"SELECT * FROM messages WHERE id = '{message_id}'")
-conn.execute("SELECT * FROM messages WHERE status = " + status)
-```
-
-### When SQLAlchemy is appropriate
-
-Use SQLAlchemy or another reviewed database layer only when the plugin benefits
-from models, relationships, migrations, or shared application persistence. For
-small local plugin caches, parameterized `sqlite3` is usually safer operationally
-because it avoids unnecessary dependencies while still preventing SQL injection.
+Keep dynamic SQL fragments in code-owned constants and bind all values separately. Do not interpolate inputs into
+SQL with f-strings, `%` formatting, `.format()`, or concatenation. Use `sqlite3` for small local caches; use a reviewed
+database layer when migrations, relationships or shared persistence justify it.

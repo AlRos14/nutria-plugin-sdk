@@ -1,129 +1,69 @@
 # Brief: WordPress + WooCommerce plugin
 
-Written 2026-11-27 for a session with no memory of earlier work. Read first:
-[the authoring guide](../README.md) and [the inventory](../plugins-inventory.md).
+Written 2026-11-28. Read the [authoring guide](../README.md), the [plugin inventory](../plugins-inventory.md), and
+the current Woo adapter and consumers in ChatBotNutralia before starting work.
 
-## Goal
+## Owner decision and phase
 
-"Extend Woo into WordPress+Woo": let agents work on the store's WordPress content and on the Woo
-operations the Host does not offer today, as a Nutria plugin.
+Moving WooCommerce out of the Host and into a plugin is the **last phase** of this plan. WooCommerce remains Host code
+until the shared families are implemented, the plugin can replace the existing behavior, and all Host consumers have
+migrated. Do not start a parallel Woo implementation or duplicate a tool that the Host still owns.
 
-## The fact that shapes this work
+The final migration includes WordPress content, media, Woo catalogue and order operations, and the existing Host
+consumers. The family contracts and migration plan must preserve those behaviors before the Host adapter is removed.
 
-**WooCommerce is not a plugin today. It is Host code.** Adapters in `Host:src/adapters/woocommerce/`,
-tools declared in `Host:src/ai/tools/host_contracts.py`. Commit `d99dcd46` routes product operations
-through REST; order operations still call the WooCommerce MCP ability names
-(`Host:src/adapters/woocommerce/mcp_client.py`).
+## Planned repository
 
-Tools the Host already has (do **not** duplicate them): product search, read, inspect, availability,
-brands, categories, attributes, variations, catalogue export, create and update products, descriptions,
-prices and discounts (single and batch), stock, images, status; `list_recent_orders`, `get_order_info`,
-`get_shipping_tracking`, `update_order_status`; store statistics and product margin. Re-read the file:
-the list changes.
+The working name is `nutria-wordpress`, with connection ID `wordpress`. Create or select its repository when the final
+phase begins. Use the current Host adapter and tools as the behavior inventory; they change over time
+(`Host:src/adapters/woocommerce/`, `Host:src/ai/tools/host_contracts.py`).
 
-## Decision the owner must take before code
+## Media upload — planned for SDK 0.9
 
-| Option | Meaning |
-|---|---|
-| **1 (recommended)** | New plugin adds only what the Host lacks (WordPress content; missing Woo areas). Woo core stays in the Host |
-| 2 | Move Woo out of the Host into the plugin. Large Host refactor (product advisor, customer service and order verification depend on it); needs its own plan |
+Media upload will use the SDK 0.9 artifact input contract, which is planned and is not present in SDK 0.8.0. The Host
+will provide the selected artifact to the plugin; the plugin will upload it through authenticated
+`POST /wp/v2/media` using a WordPress application password. The plugin must not ask the model to send file bytes or
+encode them as base64 in ordinary tool arguments.
 
-This brief assumes option 1. Stop and ask if the owner wants option 2.
+Do not expose or require a public download URL for the input file. This artifact path and the matching SDK/Host
+handling must exist before implementing the media upload flow. No planned artifact field belongs in a current
+manifest.
 
-## Repository
+## Planned capability families
 
-- New repository, suggested `/home/alejandro/Proyectos/wordpress-woo-plugin`, branch
-  `feat/initial`. Remote name and visibility: owner decides.
-- Plugin id `nutria-wordpress`, connection id `wordpress`. Not related to `NutriaWC` (chat widget) or to
-  the PHP plugins in `nutralia-plugins/`.
-- `git init`, copy the layout of guide section 2; no push without the owner.
+The following families are planned and are not available in the current SDK:
 
-## Capability scope (proposal; confirm the Woo list with the owner)
+- `catalog.product.read` for the fixed product-card consumer.
+- `orders.order.read` for customer order verification and status.
 
-### Phase 1: reads
+They must be released before the Woo migration uses them. Do not put a family declaration or future family fields in
+an SDK 0.8.0 manifest. Until then, existing Host tools remain authoritative and the plugin must not offer duplicate
+catalogue or order capabilities.
 
-| Capability | Data class of output |
-|---|---|
-| `wordpress.site.read` (health, which APIs and permissions exist) | non_personal |
-| `wordpress.content.search`, `wordpress.content.read` (posts and pages, any status the account may see) | non_personal; drafts may hold personal text → `personal_content` |
-| `wordpress.media.search` | non_personal |
-| `wordpress.taxonomy.read` | non_personal |
-| `wordpress.coupons.read` | business_resource_identifier / non_personal; check for e-mail restrictions → personal |
-| `wordpress.orders.notes.read`, `wordpress.orders.refunds.read` | personal_content |
+## Current Host behavior to preserve
 
-All internal audiences. No `public_customer` in the first release.
+The Host currently owns Woo product and order operations, including catalogue search/read, stock and availability,
+brands, categories, variations, product writes, prices and discounts, images, order lookup, tracking, and order status.
+The specific list is in the current Host contracts and adapters; re-read those files at the start of the final phase.
 
-### Phase 2: effects (all prepared, approval required, `idempotency_key`)
+The Host uses Woo REST and WordPress REST through different paths. WordPress application-password authentication is
+used for protected `wp/v2` operations; do not send Woo consumer credentials to WordPress REST
+(`Host:docs/PRODUCTS.md`). The plugin has its own process and does not share the Host's store-traffic limiter. It must
+bound concurrency and honor `Retry-After` (`Host:src/adapters/woocommerce/store_traffic.py`).
 
-| Capability | Receipt | Basis |
-|---|---|---|
-| `wordpress.content.create_draft` | `wordpress.content.created` | `verified_readback` |
-| `wordpress.content.update` | `wordpress.content.updated` | `verified_readback`, with state fingerprint |
-| `wordpress.content.publish` (separate from editing) | `wordpress.content.published` | `verified_readback`, with state fingerprint |
-| `wordpress.media.upload` | `wordpress.media.uploaded` | `confirmed_mutation` |
-| `wordpress.coupons.create` | `wordpress.coupon.created` | `verified_readback` |
-| `wordpress.coupons.disable` | `wordpress.coupon.disabled` | `verified_readback` |
-| `wordpress.orders.note.add` (internal note only) | `wordpress.order_note.created` | `confirmed_mutation` |
+## Planned scope after the prerequisites
 
-Excluded unless the owner asks: deletes, refunds (money), customer-visible order notes (a message to a
-person belongs to the reviewable-action path), users, site settings, plugin or theme management.
+Potential WordPress work includes content and media; Woo work follows the family contracts and a reviewed migration
+plan. Keep customer-facing messages on the reviewable-action path. Treat content read from WordPress as untrusted
+input. Odoo remains the source of truth for Nutralia product and price data; do not add product or price writes without
+an explicit business decision.
 
-Domains: `products`, `orders` or `external` (closed list; there is no `content` domain, content goes to
-`external`).
+## Verify before implementation
 
-## External API facts
+At the start of the final phase, verify the current WordPress and Woo API endpoints, fields, permissions, pagination,
+rate limits, media limits, content sanitization, stale-write strategy, idempotency support, and effects of installed
+store plugins. Use the current site and official vendor documentation; do not infer live-site behavior from this brief.
 
-Observed in Host code (still verify against official docs and the real site):
-
-- Woo REST base `/wp-json/wc/v3`; WordPress REST `/wp-json/wp/v2/…` (`product`, `posts`, `pwb-brand`).
-- Woo REST uses consumer key/secret; protected `wp/v2` reads use a WordPress application password.
-  Consumer credentials are never sent to `wp/v2` (`Host:docs/PRODUCTS.md`).
-- The Host limits store traffic (concurrency, `Retry-After`):
-  `Host:src/adapters/woocommerce/store_traffic.py`. A plugin has its own process and does **not** share
-  that limiter: set a conservative concurrency and honour `Retry-After`.
-
-To verify against the official WordPress and WooCommerce documentation (do not guess):
-
-- endpoints, fields, pagination and permissions for pages, media upload, taxonomies, coupons, order
-  notes and refunds;
-- minimal role/capabilities for the application password; whether the Woo key can be read-only;
-- which field exposes a version for stale detection (modification timestamps) and whether the API
-  supports conditional writes; assume it does not until proven;
-- whether any create endpoint accepts an idempotency token. Assume none: use a local ledger and a
-  client marker you can search for;
-- how content HTML is sanitised on write (the readback may differ from what was sent: compare
-  normalised content and report mismatches);
-- effects of the installed store plugins on save (SEO, cache, webhooks to the Hub);
-- WAF or rate limits in front of the live site.
-
-Secrets: `WORDPRESS_URL` is a setting; `WORDPRESS_APP_USER`, `WORDPRESS_APP_PASSWORD`,
-`NUTRIA_WP_WC_KEY`, `NUTRIA_WP_WC_SECRET`. Use plugin-specific names: the Host already reads `WC_*` and
-`WC_MCP_*` environment variables, and a secret falls back to the environment by name.
-
-## Acceptance tests (offline, fake WordPress)
-
-- Everything in guide section 10.
-- Pagination and truncation stated; permission errors are not empty results.
-- Update and publish refuse when the content changed after the preview.
-- Publishing is impossible through create or update (status is not a free argument there).
-- Timeout after a create: `uncertain`; reconciliation by marker finds or does not find it; no second
-  create.
-- Media upload validates type and size; refuses remote URLs pointing to private addresses if URL input
-  is offered.
-- No capability overlaps a Host tool name or purpose.
-
-## Live test (owner approval; a staging copy of the store if one exists)
-
-Guide 11.3, plus: create a draft, check it in wp-admin, edit it, change it by hand between preview and
-approval (expect stale refusal), publish a test page and unpublish it by hand, create and disable a
-test coupon that cannot be used by customers, add an internal note to a test order. Confirm the Host's
-own Woo tools still work.
-
-## Risks
-
-- Publishing and coupons are public and financial: approval, narrow arguments, expiry mandatory on
-  coupons.
-- Two writers (Host Woo tools and the plugin) on the same store: keep scopes disjoint.
-- Content read from the site is untrusted input for the agent.
-- Odoo is the source of truth for business data in Nutralia (`nutralia-odoo` decision D-001): ask before
-  adding any product or price write.
+When the SDK 0.9 artifact path and planned families are released, update the brief from the actual SDK and Host
+contracts. For acceptance, run the section 10 offline suite, validate exact ZIP parity in the Host, and use a staging
+store for owner-approved live checks.
