@@ -17,6 +17,18 @@ without knowing which provider it is talking to. It fixes:
 A capability states that it implements a family verb at a major version (`<family>.<verb>@<major>`). The SDK checks
 that its declared inputs and outputs cover the family's required fields with compatible data classes.
 
+## Families and domains
+
+A family is the contract of a capability domain, not a second vocabulary. Domains form a tree: closed business roots
+in this SDK (`shipping`, ...) and one provider subdomain declared by each plugin (`shipping.mrw`,
+`shipping.correos`), so the SDK never lists provider names. Domains orient the agent and select context documents; a
+root may additionally carry a family contract. Neither grants authority.
+
+There is no provider selector in the Host. A fixed consumer always reaches the provider that owns the resource
+(tracking comes from the carrier that created the shipment). Which provider to use for a new effect is the agent's
+choice, guided by the company's context documents; when they state no preference and the request does not say, the
+agent asks.
+
 ## When to create one
 
 Only when a **fixed consumer** must read or request something without knowing the provider:
