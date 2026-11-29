@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.11.0 (unreleased)
+
+Additive: every 0.10 manifest and test keeps working unchanged. Two delivery paths can now carry
+several files: a single artifact input and the Host's customer-message drafts.
+
+### Many files in one artifact input
+
+- Add optional `capability.inputs[].many` (default `false`). It is accepted only on an artifact-spec
+  input (`kind: resource`, `resource_type: artifact`, `artifact` present): the agent supplies a list of
+  World artifact references, the Host delivers a list of the same wire objects, and a prepared action
+  freezes a list of descriptors.
+- Add `ArtifactSpec.max_items` (1 through 20, default 10) and `ArtifactSpec.max_total_bytes`
+  (at most `MAX_ARTIFACT_BYTES * max_items`; `None` means only the per-file `max_bytes`).
+- Add `read_artifact_arguments(values, spec)` and `artifact_descriptors(values)`. The first verifies
+  every file like `read_artifact_argument` and adds `ARTIFACT_TOO_MANY` and
+  `ARTIFACT_TOTAL_TOO_LARGE` to `ArtifactErrorCode`.
+- `check_prepared_preview` compares a list-valued artifact input element-wise by descriptor: another
+  order or count is a changed supplied value, and content in any element remains
+  `PREVIEW_ARTIFACT_CONTENT_FROZEN`. New shared `PREVIEW_CONFORMANCE_VECTORS` cover same, reordered,
+  extra-element and content-echoing lists.
+
+### Attachments in reviewable actions
+
+- Add `ReviewableActionField.ATTACHMENTS` (`"attachments"`). A contract may map it only onto a delivery
+  argument that is an artifact-spec input with `many: true`; the manifest validates the cross-reference
+  with the other `argument_map` entries.
+- Document the Host draft contract: it holds World artifact references, approval shows each file's name,
+  size and short SHA-256, delivery freezes the descriptors and resolves the files, and the plugin
+  verifies them with `read_artifact_arguments` before any effect.
+
+### Documentation and tests
+
+- Update the plugin authoring guide (artifacts, previews, reviewable actions, helpers), the manifest,
+  capability and reviewable-action references, the Python API reference and the email brief.
+- Add tests for `many` validation, the artifact list limits and error codes, list preview comparison,
+  the `attachments` cross-reference and a 0.10 manifest fixture.
+
 ## 0.10.0 (unreleased)
 
 Additive: every 0.9 manifest keeps validating and declaring a 0.9 provider domain exactly as written.

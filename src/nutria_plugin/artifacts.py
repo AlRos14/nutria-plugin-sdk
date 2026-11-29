@@ -3,10 +3,11 @@
 An ``artifact`` input or output that declares an :class:`~nutria_plugin.capabilities.ArtifactSpec`
 carries file bytes:
 
-* **input**: the agent supplies only a World artifact reference. The Host resolves it inside the
-  turn's authorized scope and passes the plugin ``{artifact_ref, sha256, media_type, byte_size, name,
-  content_base64}`` for the current call only. A prepared action freezes the descriptor (the same
-  object without ``content_base64``), never the bytes.
+* **input**: the agent supplies only a World artifact reference (or a list of them when the input
+  declares ``many``). The Host resolves it inside the turn's authorized scope and passes the plugin
+  ``{artifact_ref, sha256, media_type, byte_size, name, content_base64}``, or a list of those
+  objects, for the current call only. A prepared action freezes the descriptor (the same object
+  without ``content_base64``), never the bytes.
 * **output**: the plugin returns ``{name, media_type, byte_size, sha256, content_base64}`` (one object,
   or a list when ``many``). The Host verifies it, stores it in the World with the turn's audience and
   gives the model only the reference.
@@ -37,6 +38,8 @@ ARTIFACT_SIZE_MISMATCH = "ARTIFACT_SIZE_MISMATCH"
 ARTIFACT_TOO_LARGE = "ARTIFACT_TOO_LARGE"
 ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED = "ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED"
 ARTIFACT_MALFORMED = "ARTIFACT_MALFORMED"
+ARTIFACT_TOO_MANY = "ARTIFACT_TOO_MANY"
+ARTIFACT_TOTAL_TOO_LARGE = "ARTIFACT_TOTAL_TOO_LARGE"
 
 ArtifactErrorCode = Literal[
     "ARTIFACT_MISSING_CONTENT",
@@ -45,6 +48,8 @@ ArtifactErrorCode = Literal[
     "ARTIFACT_TOO_LARGE",
     "ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED",
     "ARTIFACT_MALFORMED",
+    "ARTIFACT_TOO_MANY",
+    "ARTIFACT_TOTAL_TOO_LARGE",
 ]
 
 
@@ -150,6 +155,50 @@ def read_artifact_argument(value: Any, spec: ArtifactSpec | Mapping[str, Any]) -
     descriptor = ArtifactDescriptor.model_validate(artifact_descriptor(value))
     content = _verified_content(value, descriptor, _spec(spec))
     return ArtifactPayload(**descriptor.model_dump(), content=content)
+
+
+def _artifact_sequence(values: Any) -> list[Any]:
+    """A list-valued artifact argument; a single object or a string is malformed here."""
+    if (
+        isinstance(values, Mapping)
+        or isinstance(values, str | bytes | bytearray)
+        or not isinstance(values, Iterable)
+    ):
+        raise ArtifactError(ARTIFACT_MALFORMED, "artifact arguments must be a list")
+    return list(values)
+
+
+def read_artifact_arguments(
+    values: Any, spec: ArtifactSpec | Mapping[str, Any]
+) -> list[ArtifactPayload]:
+    """Verify every file of a list-valued artifact input. Call it before any effect.
+
+    Each element is checked with :func:`read_artifact_argument`; the list must not exceed the spec's
+    ``max_items`` nor, when set, its ``max_total_bytes``.
+    """
+
+    resolved = _spec(spec)
+    items = _artifact_sequence(values)
+    if len(items) > resolved.max_items:
+        raise ArtifactError(
+            ARTIFACT_TOO_MANY,
+            f"artifact argument carries more than {resolved.max_items} files",
+        )
+    payloads = [read_artifact_argument(item, resolved) for item in items]
+    if resolved.max_total_bytes is not None:
+        total = sum(len(payload.content) for payload in payloads)
+        if total > resolved.max_total_bytes:
+            raise ArtifactError(
+                ARTIFACT_TOTAL_TOO_LARGE,
+                "artifact argument exceeds the declared max_total_bytes",
+            )
+    return payloads
+
+
+def artifact_descriptors(values: Any) -> list[dict[str, Any]]:
+    """The frozen form of a list-valued artifact input: every descriptor without content."""
+
+    return [artifact_descriptor(value) for value in _artifact_sequence(values)]
 
 
 def verify_artifact_output(value: Any, spec: ArtifactSpec | Mapping[str, Any]) -> ArtifactFile:

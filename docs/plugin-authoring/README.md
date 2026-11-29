@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.10.0** (manifest schema `6.0`).
+**Last verified against SDK 0.11.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -396,7 +396,8 @@ Input fields:
 | `input.semantic_field` | stable meaning; unique per capability |
 | `input.argument_name` | the tool argument |
 | `input.resource_type` | only for `resource` |
-| `input.artifact` | optional `ArtifactSpec`, allowed only on `kind: resource`, `resource_type: artifact`. Without it the input is a plain World reference (no bytes, as before 0.9); with it the Host delivers the file content; its `media_types` is a non-empty list of exact MIME types or major wildcards such as `image/*`, `max_bytes` is 1 through `MAX_ARTIFACT_BYTES`, and `delivery` is `inline_base64` |
+| `input.artifact` | optional `ArtifactSpec`, allowed only on `kind: resource`, `resource_type: artifact`. Without it the input is a plain World reference (no bytes, as before 0.9); with it the Host delivers the file content; its `media_types` is a non-empty list of exact MIME types or major wildcards such as `image/*`, `max_bytes` is 1 through `MAX_ARTIFACT_BYTES`, `delivery` is `inline_base64`, `max_items` is 1 through 20 (default 10, only meaningful with `many`) and `max_total_bytes` caps the whole list (at most `MAX_ARTIFACT_BYTES * max_items`; `None` means only the per-file `max_bytes`) |
+| `input.many` | default false; `true` only on an artifact-spec input. The agent supplies a list of World artifact references, the Host delivers a list of wire objects (same shape as one) and the frozen form is a list of descriptors |
 | `input.required` | default true |
 | `input.data_class` | see below |
 | `input.requires_provenance` | value inputs that must be grounded |
@@ -409,6 +410,14 @@ the bytes as `content_base64` for preview and execution tool calls. Use
 `src/nutria_plugin/artifacts.py::read_artifact_argument` before any effect; it returns an
 `ArtifactPayload` with decoded `content: bytes`. The content-free `ArtifactDescriptor` contains
 `artifact_ref`, `sha256`, `media_type`, `byte_size` and `name`.
+
+A list-valued artifact input (`input.many: true`, for example email attachments) delivers a list of the
+same wire objects, in the order the caller supplied. Verify the whole list with
+`src/nutria_plugin/artifacts.py::read_artifact_arguments(values, spec)`: it checks every element like
+`read_artifact_argument`, refuses more than `max_items` files with `ARTIFACT_TOO_MANY`, and refuses a
+list whose decoded content exceeds `max_total_bytes` with `ARTIFACT_TOTAL_TOO_LARGE`. Both codes join
+`ArtifactErrorCode`. The content-free frozen form is `artifact_descriptors(values)`, a list of
+descriptors in the same order.
 
 `data_class` values: `non_personal`, `business_resource_identifier`, `operational_identifier`,
 `personal_identifier`, `personal_content`, `special_category`. The Host restores protected personal
@@ -555,7 +564,9 @@ Rules for `arguments` (`src/nutria_plugin/prepared_preview.py::check_prepared_pr
 - for an artifact input, echo the same descriptor (`artifact_ref`, `sha256`, `media_type`,
   `byte_size`, `name`) and omit `content_base64`. The Host strips content before freezing the
   prepared action; `PREVIEW_ARTIFACT_CONTENT_FROZEN` reports an echoed payload. A changed descriptor,
-  including another `sha256`, is a changed supplied value.
+  including another `sha256`, is a changed supplied value. For a list-valued artifact input, echo the
+  same list: the rule compares it element-wise by descriptor, so a different order or count is a
+  changed supplied value too.
 
 The arguments are also what the approver reads (the Host renders them), so freeze every value that
 changes the effect: exact IDs, amounts, dates, addresses. For artifacts, approval shows the file name,
@@ -673,8 +684,15 @@ and one **host-only** `external_write` delivery capability. Fields: `reviewable_
 `reviewable_action.required_fields`, `reviewable_action.editable_fields`,
 `reviewable_action.immutable_fields`. Semantic fields (`ReviewableActionField`): `recipient`, `body`,
 `subject`, `html_body`, `reply_target`, `source_ref`, `order_id`, `audit_context`, `idempotency_key`,
-`source_fingerprint`, `thread_id`, `channel`, `mode`. `recipient`, `body` and `idempotency_key` are
-mandatory mappings. Use this for any outbound message; do not build a second send path
+`source_fingerprint`, `thread_id`, `channel`, `mode`, `attachments`. `recipient`, `body` and
+`idempotency_key` are mandatory mappings.
+
+`attachments` maps to a delivery-tool argument that must be an artifact-spec input with `many: true`
+in the execution capability, and the manifest rejects the contract otherwise. The Host's draft holds
+World artifact references, not bytes. Approval shows each file's name, size and short SHA-256. On
+delivery the Host freezes the list of descriptors and resolves each file within the authorized action;
+the plugin calls `read_artifact_arguments` before any effect and never trusts a list it did not
+verify. Use this for any outbound message; do not build a second send path
 (`Host:AGENTS.md`: every outbound message to an outside person goes through the prepared-action path).
 
 ## 6. Idempotency and uncertain outcomes
@@ -776,10 +794,12 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `PREVIEW_CONFORMANCE_VECTORS`, `RECEIPT_CONFORMANCE_VECTORS`, `ARTIFACT_OUTPUT_CONFORMANCE_VECTORS` | shared preview, receipt and artifact-output cases both sides run |
 | `ArtifactDescriptor`, `ArtifactPayload`, `artifact_descriptor(value)` | validate and strip content from a descriptor |
 | `read_artifact_argument(value, spec)` | strictly decode and check bytes, `sha256`, `byte_size`, `max_bytes`, and `media_types` before an effect |
+| `read_artifact_arguments(values, spec)` | the same checks over a list-valued input, plus `max_items` and `max_total_bytes` |
+| `artifact_descriptors(values)`, `artifact_descriptor(value)` | the content-free frozen form of a list or of one file |
 | `media_type_accepted(media_type, accepted)` | match exact MIME types and major wildcards |
 | `artifact_output(name, media_type, content)` | build a hashed and base64-encoded artifact output |
 | `verify_artifact_output(value, spec)`, `ArtifactFile` | check one returned file against `output.artifact`; returns its content-free facts |
-| `ArtifactError.code` (`ArtifactErrorCode`) | stable errors for inputs and outputs: `ARTIFACT_MISSING_CONTENT`, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_SIZE_MISMATCH`, `ARTIFACT_TOO_LARGE`, `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, `ARTIFACT_MALFORMED` |
+| `ArtifactError.code` (`ArtifactErrorCode`) | stable errors for inputs and outputs: `ARTIFACT_MISSING_CONTENT`, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_SIZE_MISMATCH`, `ARTIFACT_TOO_LARGE`, `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, `ARTIFACT_MALFORMED`, `ARTIFACT_TOO_MANY`, `ARTIFACT_TOTAL_TOO_LARGE` |
 | `assert_server_receipt_bindings(tools, previews)` | every host-controlled tool returns its receipt |
 | `assert_receipt_bindings`, `check_receipt_bindings` | one preview |
 | `assert_host_preserves_receipt` | an adapter keeps the receipt |
@@ -809,8 +829,9 @@ Required test set (see `MRW:tests/`):
 7. No secret appears in results or logs.
 8. Artifact input tests cover valid PDF/PNG bytes, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_TOO_LARGE`,
    `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, and a preview that echoes the descriptor without
-   `content_base64`; output tests cover a valid artifact and wrong SHA-256, wrong size, oversize, and
-   missing content.
+   `content_base64`; a list-valued input also covers `ARTIFACT_TOO_MANY`, `ARTIFACT_TOTAL_TOO_LARGE`
+   and a reordered, longer or content-echoing preview list; output tests cover a valid artifact and
+   wrong SHA-256, wrong size, oversize, and missing content.
 9. Families: run `check_family_conformance` over every capability, and for each declared `implements`
    run the `conformance_vectors` from `family_verb(verb_ref)` against your fake provider. For
    `shipping@1` tracking this includes the `delivered` and `incident` cases and the rule that a later
@@ -852,7 +873,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.10.0,<0.11`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.11.0,<0.12`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -895,9 +916,10 @@ uv run python nutria.py --store <store> --plugin-list
 installs (`Host:src/api/routers/admin_plugins.py`). Signature checking is warn-only. After install:
 configure secrets and settings, enable, add the connection id to the agent's `allowed_connections`, and
 restart the API if you installed by CLI while it was running (to verify whether a restart is needed for
-your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml` pins
-`nutria-plugin>=0.9.0,<0.10` as of this writing). A plugin that declares `capability.implements`
-needs the Host on SDK 0.10; upgrade the Host before releasing that plugin.
+your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml`; check its
+pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, and
+one that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11;
+upgrade the Host before releasing that plugin.
 
 ### 11.3 Live-test checklist
 
@@ -922,7 +944,7 @@ needs the Host on SDK 0.10; upgrade the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.10.0,<0.11` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.11.0,<0.12` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

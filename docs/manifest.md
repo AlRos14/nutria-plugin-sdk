@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, and connection health. SDK 0.10.0 accepts exactly schema
+accounts, and connection health. SDK 0.11.0 accepts exactly schema
 `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -157,10 +157,19 @@ A `kind: resource` input with `resource_type: artifact` is a plain World referen
 such as `application/pdf` or major wildcards such as `image/*`. A spec on any other input fails
 validation.
 
+`input.many: true` turns the input into a list of files (email attachments); it is allowed only on an
+`artifact` input that declares the spec. The agent supplies a list of World artifact references, the
+Host delivers a list of the same wire objects, and a prepared action freezes a list of descriptors.
+The spec's optional `max_items` (1 through 20, default 10) bounds the list and `max_total_bytes`
+(at most `MAX_ARTIFACT_BYTES * max_items`; `None` means only the per-file `max_bytes`) bounds the
+decoded total.
+
 The model supplies only an artifact reference. The Host resolves it in the authorized turn and gives
 the plugin `{artifact_ref, sha256, media_type, byte_size, name, content_base64}` at preview and
 execution. Prepared action arguments store the same descriptor without `content_base64`. Preview
-conformance compares descriptors and rejects content in frozen arguments.
+conformance compares descriptors (element-wise for a list) and rejects content in frozen arguments.
+Plugins call `read_artifact_arguments(values, spec)` for a list-valued input; it reports
+`ARTIFACT_TOO_MANY` and `ARTIFACT_TOTAL_TOO_LARGE` in addition to the per-file codes.
 
 An output with `resource_type: artifact` and `output.artifact` (the same `ArtifactSpec`) contains
 `{name, media_type, byte_size, sha256, content_base64}`; `many: true` contains a list. The result
@@ -172,8 +181,12 @@ validator strictly decodes base64 and checks media type, maximum size, byte size
 The host owns the encrypted draft and approval lifecycle. A reviewable action
 maps stable semantic fields to one host-only external-write capability. Every
 delivery maps `recipient`, `body`, and `idempotency_key`; required capability
-inputs must be mapped. Preparation capabilities produce `prepared_action` and
-declare their actual `read` or `write` mutation scope. See
+inputs must be mapped. The optional `attachments` semantic field maps to a
+delivery argument that must be a list-valued artifact input (`many: true` with
+an `artifact` specification); the host draft stores World artifact references,
+approval shows each file's name, size and short SHA-256, and delivery resolves
+and freezes the descriptors. Preparation capabilities produce `prepared_action`
+and declare their actual `read` or `write` mutation scope. See
 [reviewable-actions.md](reviewable-actions.md).
 
 ## Paths and settings

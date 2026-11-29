@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from nutria_plugin import PluginManifest, ReviewableActionContract
+from nutria_plugin import PluginManifest, ReviewableActionContract, ReviewableActionField
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _contract(**overrides):
@@ -291,3 +296,80 @@ def test_preparation_capability_may_use_its_actual_write_effect():
     manifest = PluginManifest.model_validate(_manifest(capabilities=capabilities))
 
     assert manifest.capabilities[0].effect.value == "write"
+
+
+def _attachment_input(**overrides):
+    data = {
+        "kind": "resource",
+        "semantic_field": "attachments",
+        "argument_name": "attachments",
+        "resource_type": "artifact",
+        "required": False,
+        "data_class": "personal_content",
+        "accepted_origins": ["world_resource"],
+        "many": True,
+        "artifact": {
+            "media_types": ["application/pdf", "image/*"],
+            "max_bytes": 1_024,
+            "delivery": "inline_base64",
+            "max_items": 5,
+            "max_total_bytes": 4_096,
+        },
+    }
+    data.update(overrides)
+    return data
+
+
+def _manifest_with_attachment_input(binding: dict) -> dict:
+    capabilities = _capabilities()
+    capabilities[1]["inputs"] = [*capabilities[1]["inputs"], binding]
+    contract = _contract()
+    contract["argument_map"] = {**contract["argument_map"], "attachments": "attachments"}
+    return _manifest(capabilities=capabilities, reviewable_actions=[contract])
+
+
+def test_attachments_map_to_a_many_artifact_input():
+    manifest = PluginManifest.model_validate(
+        _manifest_with_attachment_input(_attachment_input())
+    )
+
+    assert (
+        manifest.reviewable_actions[0].argument_map[ReviewableActionField.ATTACHMENTS]
+        == "attachments"
+    )
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        _attachment_input(many=False),
+        _attachment_input(many=False, artifact=None),
+        {
+            "kind": "value",
+            "semantic_field": "attachments",
+            "argument_name": "attachments",
+            "required": False,
+            "data_class": "non_personal",
+            "accepted_origins": ["current_user"],
+        },
+    ],
+)
+def test_attachments_require_a_list_valued_artifact_input(binding: dict):
+    with pytest.raises(ValidationError, match="many artifact input"):
+        PluginManifest.model_validate(_manifest_with_attachment_input(binding))
+
+
+def test_a_0_10_manifest_fixture_still_validates():
+    raw = json.loads(
+        (FIXTURES / "manifest_0_10_email.json").read_text(encoding="utf-8")
+    )
+
+    manifest = PluginManifest.model_validate(raw)
+
+    delivery = next(item for item in manifest.capabilities if item.id == "email.send.reply")
+    attachment = next(item for item in delivery.inputs if item.semantic_field == "attachment")
+    assert attachment.many is False
+    assert attachment.artifact is not None
+    assert attachment.artifact.max_items == 10
+    assert attachment.artifact.max_total_bytes is None
+    assert ReviewableActionField.ATTACHMENTS.value not in manifest.reviewable_actions[0].argument_map

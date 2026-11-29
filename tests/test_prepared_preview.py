@@ -111,3 +111,43 @@ def test_artifact_preview_vectors_cover_descriptor_echo_and_frozen_content() -> 
     assert check_prepared_preview(
         changed["capability"], changed["schema"], changed["requested"], changed["snapshot"]
     ) == ["supplied_argument_contradicted:attachment"]
+
+
+def test_many_artifact_preview_compares_the_list_element_wise() -> None:
+    by_name = {vector["name"]: vector for vector in PREVIEW_CONFORMANCE_VECTORS}
+
+    same = by_name["artifact_many_preview_echoes_descriptors_without_content"]
+    assert check_prepared_preview(
+        same["capability"], same["schema"], same["requested"], same["snapshot"]
+    ) == []
+
+    reordered = by_name["artifact_many_preview_reordered_is_contradicted"]
+    assert check_prepared_preview(
+        reordered["capability"], reordered["schema"], reordered["requested"], reordered["snapshot"]
+    ) == ["supplied_argument_contradicted:attachments"]
+
+    extra = by_name["artifact_many_preview_extra_element_is_contradicted"]
+    assert check_prepared_preview(
+        extra["capability"], extra["schema"], extra["requested"], extra["snapshot"]
+    ) == ["supplied_argument_contradicted:attachments"]
+
+    frozen = by_name["artifact_many_preview_must_not_freeze_content"]
+    assert check_prepared_preview(
+        frozen["capability"], frozen["schema"], frozen["requested"], frozen["snapshot"]
+    ) == [f"{PREVIEW_ARTIFACT_CONTENT_FROZEN}:attachments"]
+
+
+def test_many_artifact_preview_rejects_a_single_object() -> None:
+    vector = next(
+        item
+        for item in PREVIEW_CONFORMANCE_VECTORS
+        if item["name"] == "artifact_many_preview_echoes_descriptors_without_content"
+    )
+    snapshot = {
+        **vector["snapshot"],
+        "attachments": vector["snapshot"]["attachments"][0],
+    }
+
+    assert check_prepared_preview(
+        vector["capability"], vector["schema"], vector["requested"], snapshot
+    ) == ["supplied_argument_contradicted:attachments"]

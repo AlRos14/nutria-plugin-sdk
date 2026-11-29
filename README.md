@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.10.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.11.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -12,16 +12,23 @@ ChatBotNutralia owns task context, reviewable drafts, revisions, approval,
 idempotency, and completion receipts. Plugins own authoritative provider reads
 and exact delivery of an approved snapshot.
 
-SDK 0.10 adds a domain tree (closed business roots and provider subdomains, with
+SDK 0.10 added a domain tree (closed business roots and provider subdomains, with
 the 0.9 provider ids as deprecated aliases) and capability families: shared
 contracts for a fixed consumer, declared with `capability.implements` and checked
 against packaged family data (`shipping@1` is the first). See
-[docs/capability-families.md](docs/capability-families.md). It also adds
+[docs/capability-families.md](docs/capability-families.md). It also added
 per-account plugins (`accounts.mode`, `account_ref()`, `account_environment()`,
 `plugin_state_dir()`) and a connection health contract (`health`,
 `ConnectionHealth`, `connection_health`, `parse_connection_health`). See
 [docs/plugin-authoring/README.md](docs/plugin-authoring/README.md) sections 3.4
 and 3.5.
+
+SDK 0.11 adds list-valued artifact inputs (`input.many`, `ArtifactSpec.max_items`,
+`ArtifactSpec.max_total_bytes`, `read_artifact_arguments`) and the
+`ReviewableActionField.ATTACHMENTS` semantic field, so an approved customer
+message can carry several files. See
+[docs/plugin-authoring/README.md](docs/plugin-authoring/README.md) sections 4.3,
+5.1 and 5.7.
 
 ## Building a plugin
 
@@ -30,7 +37,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.10.0
+uv add nutria-plugin==0.11.0
 ```
 
 ## Scaffold and validate

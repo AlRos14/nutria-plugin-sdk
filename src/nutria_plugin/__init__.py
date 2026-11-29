@@ -197,21 +197,25 @@ from .artifacts import (
     ARTIFACT_SHA256_MISMATCH,
     ARTIFACT_SIZE_MISMATCH,
     ARTIFACT_TOO_LARGE,
+    ARTIFACT_TOO_MANY,
+    ARTIFACT_TOTAL_TOO_LARGE,
     ArtifactError,
     ArtifactErrorCode,
     ArtifactDescriptor,
     ArtifactFile,
     ArtifactPayload,
     artifact_descriptor,
+    artifact_descriptors,
     artifact_output,
     media_type_accepted,
     read_artifact_argument,
+    read_artifact_arguments,
     verify_artifact_output,
 )
 from .operation_facts import OPERATION_FACTS_KEY, OperationFacts, TargetFact, extract_operation_facts
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.10.0"
+_FALLBACK_VERSION = "0.11.0"
 
 
 def _source_checkout_version() -> str | None:
@@ -409,8 +413,12 @@ __all__ = [
     "ARTIFACT_TOO_LARGE",
     "ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED",
     "ARTIFACT_MALFORMED",
+    "ARTIFACT_TOO_MANY",
+    "ARTIFACT_TOTAL_TOO_LARGE",
     "artifact_descriptor",
+    "artifact_descriptors",
     "read_artifact_argument",
+    "read_artifact_arguments",
     "media_type_accepted",
     "artifact_output",
     "verify_artifact_output",

@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.10.0 exposes the strict schema 6.0 API.
+SDK 0.11.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -28,6 +28,9 @@ from nutria_plugin import (
     check_receipt_bindings, assert_receipt_bindings,
     assert_server_receipt_bindings, host_controlled_tools,
     assert_host_preserves_receipt,
+    ArtifactSpec, ArtifactDescriptor, ArtifactPayload, ArtifactError,
+    artifact_descriptor, artifact_descriptors,
+    read_artifact_argument, read_artifact_arguments,
     CapabilityDomain, BUSINESS_DOMAIN_ROOTS, DEPRECATED_DOMAIN_ALIASES,
     canonical_domain, domain_root, is_valid_domain, normalize_domains,
     FamilyDefinition, FamilyVerb, FamilyField, FamilyConformanceVector,
@@ -147,6 +150,31 @@ arguments = apply_conversation_scope(capability, {"chat": "whatever the model se
 
 For a capability offered to `public_customer`, the argument declared with `scope: "conversation_contact"` is replaced by the
 conversation contact. See `outside-audience.md`.
+
+## Many-file artifact inputs
+
+```python
+from nutria_plugin import (
+    ARTIFACT_TOTAL_TOO_LARGE, ArtifactError, ArtifactSpec,
+    artifact_descriptors, read_artifact_arguments,
+)
+
+spec = ArtifactSpec(
+    media_types=["application/pdf", "image/*"],
+    max_bytes=5_000_000,
+    delivery="inline_base64",
+    max_items=10,
+    max_total_bytes=20_000_000,
+)
+payloads = read_artifact_arguments(tool_argument, spec)  # verifies every file
+descriptors = artifact_descriptors(tool_argument)        # frozen form, no content
+```
+
+`read_artifact_arguments` checks each element like `read_artifact_argument` and raises
+`ArtifactError` with `ARTIFACT_TOO_MANY` or `ARTIFACT_TOTAL_TOO_LARGE` when the list exceeds the
+spec. `artifact_descriptors` returns the descriptors without `content_base64`. A reviewable action
+maps `ReviewableActionField.ATTACHMENTS` to such a list-valued input; see
+`reviewable-actions.md`.
 
 ## Preview receipts
 

@@ -339,8 +339,9 @@ def _is_unset(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def _artifact_input_arguments(capability: Mapping[str, Any]) -> set[str]:
-    found: set[str] = set()
+def _artifact_input_arguments(capability: Mapping[str, Any]) -> dict[str, bool]:
+    """Artifact-spec input argument names, mapped to whether the input carries many files."""
+    found: dict[str, bool] = {}
     for binding in capability.get("inputs") or ():
         if not isinstance(binding, Mapping):
             continue
@@ -350,8 +351,9 @@ def _artifact_input_arguments(capability: Mapping[str, Any]) -> set[str]:
             and getattr(resource_type, "value", resource_type) == "artifact"
             and binding.get("artifact") is not None
         ):
-            found.add(str(binding.get("argument_name") or ""))
-    return found - {""}
+            found[str(binding.get("argument_name") or "")] = bool(binding.get("many"))
+    found.pop("", None)
+    return found
 
 
 def _contains_artifact_content(value: Any) -> bool:
@@ -369,6 +371,18 @@ def _artifact_descriptor_equal(prepared: Any, explicit: Any) -> bool:
         return artifact_descriptor(prepared) == artifact_descriptor(explicit)
     except ValueError:
         return False
+
+
+def _artifact_descriptors_equal(prepared: Any, explicit: Any) -> bool:
+    """A list-valued artifact input compares element-wise: another order or count is a change."""
+    if not isinstance(prepared, list) or not isinstance(explicit, list):
+        return False
+    if len(prepared) != len(explicit):
+        return False
+    return all(
+        _artifact_descriptor_equal(prepared_item, explicit_item)
+        for prepared_item, explicit_item in zip(prepared, explicit, strict=True)
+    )
 
 
 def check_prepared_preview(
@@ -410,7 +424,12 @@ def check_prepared_preview(
             echoed = snapshot[name]
             if _contains_artifact_content(echoed):
                 violations.append(f"{PREVIEW_ARTIFACT_CONTENT_FROZEN}:{name}")
-            if not _artifact_descriptor_equal(echoed, explicit):
+            compare = (
+                _artifact_descriptors_equal
+                if artifact_arguments[name]
+                else _artifact_descriptor_equal
+            )
+            if not compare(echoed, explicit):
                 violations.append(f"{CONTRADICTED}:{name}")
         elif name not in personal and not _contains(snapshot[name], explicit):
             violations.append(f"{CONTRADICTED}:{name}")
@@ -457,6 +476,34 @@ _ARTIFACT_DESCRIPTOR = {
     "media_type": "application/pdf",
     "byte_size": 5,
     "name": "label.pdf",
+}
+_ARTIFACT_MANY_CAPABILITY = {
+    "prepared_action": {"preview_argument": "preview_only", "preview_value": True},
+    "inputs": [
+        {
+            "kind": "resource",
+            "resource_type": "artifact",
+            "argument_name": "attachments",
+            "many": True,
+            "artifact": {
+                "media_types": ["application/pdf"],
+                "max_bytes": MAX_ARTIFACT_BYTES,
+                "delivery": "inline_base64",
+                "max_items": 5,
+            },
+        }
+    ],
+}
+_ARTIFACT_MANY_SCHEMA = {
+    "properties": {"attachments": {"type": "array"}, "preview_only": {"type": "boolean"}},
+    "required": ["attachments"],
+}
+_ARTIFACT_DESCRIPTOR_TWO = {
+    "artifact_ref": "artifact:example-2",
+    "sha256": "b" * 64,
+    "media_type": "application/pdf",
+    "byte_size": 7,
+    "name": "invoice.pdf",
 }
 
 #: Shared cases: ``violations`` is the exact expected result of ``check_prepared_preview``.
@@ -559,6 +606,77 @@ PREVIEW_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
             "preview_only": True,
         },
         "violations": [f"{CONTRADICTED}:attachment"],
+    },
+    {
+        "name": "artifact_many_preview_echoes_descriptors_without_content",
+        "capability": _ARTIFACT_MANY_CAPABILITY,
+        "schema": _ARTIFACT_MANY_SCHEMA,
+        "requested": {
+            "attachments": [
+                {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+                {**_ARTIFACT_DESCRIPTOR_TWO, "content_base64": "JVBERi0x"},
+            ],
+            "preview_only": True,
+        },
+        "snapshot": {
+            "attachments": [_ARTIFACT_DESCRIPTOR, _ARTIFACT_DESCRIPTOR_TWO],
+            "preview_only": True,
+        },
+        "violations": [],
+    },
+    {
+        "name": "artifact_many_preview_reordered_is_contradicted",
+        "capability": _ARTIFACT_MANY_CAPABILITY,
+        "schema": _ARTIFACT_MANY_SCHEMA,
+        "requested": {
+            "attachments": [
+                {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+                {**_ARTIFACT_DESCRIPTOR_TWO, "content_base64": "JVBERi0x"},
+            ],
+            "preview_only": True,
+        },
+        "snapshot": {
+            "attachments": [_ARTIFACT_DESCRIPTOR_TWO, _ARTIFACT_DESCRIPTOR],
+            "preview_only": True,
+        },
+        "violations": [f"{CONTRADICTED}:attachments"],
+    },
+    {
+        "name": "artifact_many_preview_extra_element_is_contradicted",
+        "capability": _ARTIFACT_MANY_CAPABILITY,
+        "schema": _ARTIFACT_MANY_SCHEMA,
+        "requested": {
+            "attachments": [
+                {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+                {**_ARTIFACT_DESCRIPTOR_TWO, "content_base64": "JVBERi0x"},
+            ],
+            "preview_only": True,
+        },
+        "snapshot": {
+            "attachments": [_ARTIFACT_DESCRIPTOR, _ARTIFACT_DESCRIPTOR_TWO, _ARTIFACT_DESCRIPTOR],
+            "preview_only": True,
+        },
+        "violations": [f"{CONTRADICTED}:attachments"],
+    },
+    {
+        "name": "artifact_many_preview_must_not_freeze_content",
+        "capability": _ARTIFACT_MANY_CAPABILITY,
+        "schema": _ARTIFACT_MANY_SCHEMA,
+        "requested": {
+            "attachments": [
+                {**_ARTIFACT_DESCRIPTOR, "content_base64": "JVBERi0="},
+                {**_ARTIFACT_DESCRIPTOR_TWO, "content_base64": "JVBERi0x"},
+            ],
+            "preview_only": True,
+        },
+        "snapshot": {
+            "attachments": [
+                _ARTIFACT_DESCRIPTOR,
+                {**_ARTIFACT_DESCRIPTOR_TWO, "content_base64": "JVBERi0x"},
+            ],
+            "preview_only": True,
+        },
+        "violations": [f"{PREVIEW_ARTIFACT_CONTENT_FROZEN}:attachments"],
     },
 )
 

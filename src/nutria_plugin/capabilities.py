@@ -244,11 +244,17 @@ class ArtifactSpec(BaseModel):
     Without it an ``artifact`` input or output is a plain World reference, as before 0.9. With it the
     Host hands the plugin the file content for the current call (inputs) or stores the content the
     plugin returns (outputs). See ``nutria_plugin.artifacts``.
+
+    ``max_items`` and ``max_total_bytes`` only bound a list-valued (``many``) input: at most
+    ``max_items`` files (1 through 20, default 10) and, when ``max_total_bytes`` is set, at most that
+    many bytes across the whole list.
     """
 
     media_types: list[str] = Field(..., min_length=1)
     max_bytes: int = Field(..., ge=1, le=MAX_ARTIFACT_BYTES)
     delivery: Literal["inline_base64"]
+    max_items: int = Field(default=10, ge=1, le=20)
+    max_total_bytes: int | None = Field(default=None, ge=1)
 
     model_config = {"extra": "forbid"}
 
@@ -266,6 +272,17 @@ class ArtifactSpec(BaseModel):
             raise ValueError("artifact media_types must not contain duplicates")
         return normalized
 
+    @model_validator(mode="after")
+    def _validate_total_limit(self) -> "ArtifactSpec":
+        if (
+            self.max_total_bytes is not None
+            and self.max_total_bytes > MAX_ARTIFACT_BYTES * self.max_items
+        ):
+            raise ValueError(
+                "artifact max_total_bytes cannot exceed MAX_ARTIFACT_BYTES * max_items"
+            )
+        return self
+
 
 class CapabilityInputBinding(BaseModel):
     """Maps a typed value or world resource to one plugin argument."""
@@ -277,6 +294,10 @@ class CapabilityInputBinding(BaseModel):
     required: bool = True
     data_class: DataClass
     artifact: ArtifactSpec | None = None
+    #: A list-valued artifact input: the agent supplies a list of World artifact references, the Host
+    #: delivers a list of wire objects and a prepared action freezes a list of descriptors. Allowed
+    #: only on resource inputs of type artifact that declare an artifact specification.
+    many: bool = False
     requires_provenance: bool = False
     accepted_origins: list[Literal["current_user", "world_resource"]] = Field(min_length=1)
     # ``conversation_contact``: this argument names the one person the conversation is with. When the host
@@ -300,6 +321,14 @@ class CapabilityInputBinding(BaseModel):
         ):
             raise ValueError(
                 "artifact specification is allowed only on resource inputs of type artifact"
+            )
+        if self.many and not (
+            self.kind == "resource"
+            and _is_artifact_type(self.resource_type)
+            and self.artifact is not None
+        ):
+            raise ValueError(
+                "many is allowed only on artifact inputs that declare an artifact specification"
             )
         if self.scope is not None:
             if self.kind != "value":

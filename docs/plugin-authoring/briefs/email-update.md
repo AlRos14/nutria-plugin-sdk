@@ -44,12 +44,24 @@ Repository and `.state/` cleanup are done. The behavior work still open is:
    table and Sent folder. It never sends.
 4. Keep reviewable actions and capability IDs unchanged.
 
-## Attachments — planned for SDK 0.9
+## Attachments — available since SDK 0.11
 
-Email attachments are planned to use the SDK 0.9 artifact handling. That contract is planned and is not available in
-SDK 0.8.0. Do not add an attachment field to the current manifest or put file bytes/base64 into ordinary tool
-arguments or results. Implement attachment delivery only after the SDK and Host artifact path are released and
-verified.
+Email attachments use the SDK 0.11 list-valued artifact input and the reviewable-action
+`attachments` field. Do not add an attachment field to the current manifest and do not put file
+bytes/base64 into ordinary tool arguments or results unless the Host runs SDK 0.11 or newer.
+
+- Declare the delivery argument as `kind: resource`, `resource_type: artifact`, `many: true`, with an
+  `artifact` spec (accepted media types, `max_bytes`, `max_items`, `max_total_bytes`).
+- Map `attachments` to that argument in `reviewable_action.argument_map`. The manifest rejects the
+  mapping when the execution input is not a many artifact input.
+- The Host draft holds World artifact references. Approval shows each file's name, size and short
+  SHA-256; the Host freezes the list of descriptors and resolves the files at delivery.
+- Call `read_artifact_arguments(values, spec)` before any SMTP effect; it verifies every file and the
+  list limits. Refuse a reordered or longer list: it is a different effect.
+- A message may have no attachments; keep the input optional and treat `[]` as none.
+
+Implement attachment delivery only after the Host on the target instance runs SDK 0.11 and the
+artifact path has been verified end to end.
 
 ## Phase B: several mailboxes and personal accounts
 

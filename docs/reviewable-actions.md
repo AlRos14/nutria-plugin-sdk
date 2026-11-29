@@ -1,6 +1,6 @@
 # Reviewable actions and external writes
 
-SDK 0.8.0 schema 6.0 defines one reviewable-action architecture:
+SDK 0.11.0 keeps the schema 6.0 reviewable-action architecture and adds file attachments:
 
 ```text
 ChatBotNutralia -> task context, encrypted draft, revision, approval, idempotency, receipts
@@ -67,6 +67,25 @@ arguments:
 Every delivery maps `idempotency_key`. Required execution inputs must appear in
 the action map. Recipient, source/thread/order identities, channel, and mode are
 immutable; only explicitly editable fields can change.
+
+## Attachments
+
+`ReviewableActionField.ATTACHMENTS` (`"attachments"`) maps the Host's draft
+attachments into the delivery tool. The mapped argument must be an artifact-spec
+input with `many: true` in the execution capability; the manifest rejects any
+other mapping, including the same argument name on a single-file input.
+
+The Host owns the files:
+
+- the draft stores World artifact references, never bytes in the draft body;
+- approval shows each file's name, size and a short SHA-256;
+- delivery freezes the list of descriptors and resolves each file inside the
+  authorized action.
+
+The plugin must verify the resolved list with
+`read_artifact_arguments(values, spec)` before any effect, including the
+`max_items` and `max_total_bytes` limits. A reordered or longer list is a
+different effect and must not be delivered.
 
 ## Preparation capability
 

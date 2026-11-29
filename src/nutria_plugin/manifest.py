@@ -23,6 +23,7 @@ from .capabilities import (
     CapabilityExposure,
     ResourceType,
     WorldProviderDescriptor,
+    _is_artifact_type,
 )
 from .health import HealthSpec
 
@@ -92,6 +93,9 @@ class ReviewableActionField(str, Enum):
     THREAD_ID = "thread_id"
     CHANNEL = "channel"
     MODE = "mode"
+    #: World artifact references attached to the Host's draft. The mapped execution argument must be a
+    #: list-valued artifact input (``many: true`` with an ``artifact`` specification).
+    ATTACHMENTS = "attachments"
 
 
 class ReviewableActionContract(BaseModel):
@@ -460,6 +464,16 @@ class PluginManifest(BaseModel):
                     raise ValueError(
                         f"argument_map for {semantic_name!r} must use the capability "
                         f"argument {input_binding.argument_name!r}"
+                    )
+                if semantic_name == ReviewableActionField.ATTACHMENTS.value and not (
+                    input_binding.kind == "resource"
+                    and _is_artifact_type(input_binding.resource_type)
+                    and input_binding.artifact is not None
+                    and input_binding.many
+                ):
+                    raise ValueError(
+                        "argument_map attachments must map to a many artifact input "
+                        "with an artifact specification"
                     )
             missing_inputs = {
                 str(item.semantic_field)

@@ -1,0 +1,175 @@
+{
+  "schema_version": "6.0",
+  "id": "legacy-email",
+  "name": "Legacy email",
+  "version": "0.10.0",
+  "description": "A 0.10 manifest with one file per artifact input and a reviewable action.",
+  "author": "Nutria",
+  "runtime_types": ["remote_mcp"],
+  "accounts": {"mode": "multiple"},
+  "capabilities": [
+    {
+      "id": "email.reply.prepare",
+      "title": "Prepare email reply",
+      "description": "Resolve the source email envelope without writing.",
+      "domains": ["messaging.email"],
+      "effect": "read",
+      "effect_scope": "world",
+      "tool": "prepare_email_reply",
+      "connection_id": "email",
+      "requirements": {
+        "authority": "read",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "model",
+      "produces": [
+        {
+          "result_path": ".thread",
+          "resource_type": "email.thread",
+          "output_name": "thread",
+          "data_class": "personal_content"
+        }
+      ]
+    },
+    {
+      "id": "email.send.reply",
+      "title": "Send email reply",
+      "description": "Deliver the exact approved email reply.",
+      "domains": ["messaging.email"],
+      "effect": "external_write",
+      "effect_scope": "world",
+      "tool": "send_resolved_email_reply",
+      "connection_id": "email",
+      "requirements": {
+        "authority": "write_external",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["email.sent"],
+        "basis": "delivery_confirmation"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "approval_required",
+        "safe_summary": "The trusted host executes the reviewed reply."
+      },
+      "reviewable_action_id": "email-reply",
+      "inputs": [
+        {
+          "kind": "value",
+          "semantic_field": "recipient",
+          "argument_name": "recipient",
+          "data_class": "personal_identifier",
+          "accepted_origins": ["current_user", "world_resource"]
+        },
+        {
+          "kind": "value",
+          "semantic_field": "body",
+          "argument_name": "body",
+          "data_class": "personal_content",
+          "accepted_origins": ["current_user"]
+        },
+        {
+          "kind": "value",
+          "semantic_field": "subject",
+          "argument_name": "subject",
+          "required": false,
+          "data_class": "non_personal",
+          "accepted_origins": ["current_user", "world_resource"]
+        },
+        {
+          "kind": "value",
+          "semantic_field": "reply_target",
+          "argument_name": "reply_to_message_id",
+          "required": false,
+          "data_class": "operational_identifier",
+          "accepted_origins": ["world_resource"]
+        },
+        {
+          "kind": "value",
+          "semantic_field": "source_ref",
+          "argument_name": "source_email_id",
+          "required": false,
+          "data_class": "operational_identifier",
+          "accepted_origins": ["world_resource"]
+        },
+        {
+          "kind": "value",
+          "semantic_field": "source_fingerprint",
+          "argument_name": "source_fingerprint",
+          "required": false,
+          "data_class": "non_personal",
+          "accepted_origins": ["world_resource"]
+        },
+        {
+          "kind": "value",
+          "semantic_field": "idempotency_key",
+          "argument_name": "idempotency_key",
+          "data_class": "non_personal",
+          "accepted_origins": ["current_user"]
+        },
+        {
+          "kind": "resource",
+          "semantic_field": "attachment",
+          "argument_name": "attachment",
+          "resource_type": "artifact",
+          "required": false,
+          "data_class": "personal_content",
+          "accepted_origins": ["world_resource"],
+          "artifact": {
+            "media_types": ["application/pdf", "image/*"],
+            "max_bytes": 1048576,
+            "delivery": "inline_base64"
+          }
+        }
+      ]
+    }
+  ],
+  "world_providers": [
+    {
+      "id": "email",
+      "title": "Email",
+      "description": "Authoritative mailbox resources.",
+      "connection_id": "email",
+      "resource_types": [
+        {
+          "id": "email.message",
+          "title": "Email message",
+          "description": "One stable email message.",
+          "identity_fields": ["id"]
+        },
+        {
+          "id": "email.thread",
+          "title": "Email thread",
+          "description": "One stable email thread.",
+          "identity_fields": ["id"]
+        }
+      ]
+    }
+  ],
+  "reviewable_actions": [
+    {
+      "id": "email-reply",
+      "kind": "customer_message",
+      "channel": "email",
+      "modes": ["reply"],
+      "connection_id": "email",
+      "prepare_capability": "email.reply.prepare",
+      "execute_capability": "email.send.reply",
+      "argument_map": {
+        "recipient": "recipient",
+        "body": "body",
+        "subject": "subject",
+        "reply_target": "reply_to_message_id",
+        "source_ref": "source_email_id",
+        "source_fingerprint": "source_fingerprint",
+        "idempotency_key": "idempotency_key"
+      },
+      "required_fields": ["recipient", "body"],
+      "editable_fields": ["body", "subject"]
+    }
+  ]
+}

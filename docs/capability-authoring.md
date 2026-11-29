@@ -86,18 +86,29 @@ non-empty `media_types` list, `max_bytes` from 1 through `MAX_ARTIFACT_BYTES` (2
 `delivery: inline_base64`. Each media type is an exact MIME type such as `application/pdf` or a major
 wildcard such as `image/*`. A different resource type cannot declare `artifact`.
 
+`input.many: true` (only on an artifact input that declares the spec) makes the argument a list of
+files: the agent supplies a list of World artifact references, the Host delivers a list of wire objects,
+and a prepared action freezes a list of descriptors. `ArtifactSpec.max_items` (1 through 20, default 10)
+bounds the list and `max_total_bytes` (at most `MAX_ARTIFACT_BYTES * max_items`, `None` for no total cap)
+bounds the decoded total.
+
 The Agent supplies only the artifact reference. The Host resolves it in the authorized scope and
 passes the plugin `{artifact_ref, sha256, media_type, byte_size, name, content_base64}` during preview
 and execution. Plugins should call `read_artifact_argument(value, spec)` from
 `src/nutria_plugin/artifacts.py` before any effect. It strictly decodes base64 and checks the media
-type, maximum size, byte size and SHA-256. `ArtifactError.code` is one of
+type, maximum size, byte size and SHA-256. A list-valued input uses
+`read_artifact_arguments(values, spec)`, which applies the same checks to every element and enforces
+`max_items` and `max_total_bytes`. `ArtifactError.code` is one of
 `ARTIFACT_MISSING_CONTENT`, `ARTIFACT_SHA256_MISMATCH`, `ARTIFACT_SIZE_MISMATCH`,
-`ARTIFACT_TOO_LARGE`, `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, or `ARTIFACT_MALFORMED`.
+`ARTIFACT_TOO_LARGE`, `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, `ARTIFACT_MALFORMED`, `ARTIFACT_TOO_MANY`,
+or `ARTIFACT_TOTAL_TOO_LARGE`.
 
 Prepared actions retain an `ArtifactDescriptor` (`artifact_ref`, `sha256`, `media_type`, `byte_size`,
-`name`) and never file bytes. A preview echoes that descriptor without `content_base64`; the Host
-rejects an echoed payload with `PREVIEW_ARTIFACT_CONTENT_FROZEN`. The approval view can identify the
-file by name, size and a short SHA-256.
+`name`) and never file bytes; a list-valued input retains a list of them in order. A preview echoes
+that descriptor without `content_base64`; the Host rejects an echoed payload with
+`PREVIEW_ARTIFACT_CONTENT_FROZEN`. For a list, preview conformance compares element-wise by descriptor,
+so another order or count is a changed value. The approval view can identify the file by name, size and
+a short SHA-256.
 
 An artifact output binding (`resource_type: artifact`) that declares `artifact` (the same
 `ArtifactSpec`) returns `{name, media_type, byte_size, sha256, content_base64}`; with
