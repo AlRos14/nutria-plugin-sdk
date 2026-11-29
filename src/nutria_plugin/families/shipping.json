@@ -1,0 +1,337 @@
+{
+  "family": "shipping",
+  "major": 1,
+  "description": "The minimum a fixed shipping consumer reads or requests from any carrier: the latest tracking state of one shipment, creation, cancellation, the label file and, on carriers that have it, the portal confirmation step. Everything else stays a provider extension.",
+  "verbs": [
+    {
+      "id": "shipping.shipment.tracking",
+      "description": "Read the latest tracking state of one existing shipment from the carrier that owns it.",
+      "effect": "read",
+      "optional": false,
+      "completion_basis": null,
+      "required_facts": {
+        "facts": [],
+        "receipt_kinds": []
+      },
+      "inputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The carrier waybill that identifies the shipment to track."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The same shipment identifier the caller supplied."
+        },
+        {
+          "name": "status",
+          "data_class": "non_personal",
+          "unit": "normalized status token",
+          "meaning": "Latest carrier state normalized to one token. delivered and incident are the states a shipping automation acts on; the other tokens describe a shipment that is not delivered.",
+          "values": [
+            "delivered",
+            "incident",
+            "in_transit",
+            "out_for_delivery",
+            "pending",
+            "returned",
+            "unknown"
+          ]
+        },
+        {
+          "name": "status_time",
+          "data_class": "non_personal",
+          "unit": "ISO 8601 date-time with offset when the carrier reports one",
+          "meaning": "When the latest carrier event happened; for a delivered shipment, the delivery time."
+        },
+        {
+          "name": "tracking_reference",
+          "data_class": "operational_identifier",
+          "unit": "carrier tracking identifier",
+          "meaning": "The identifier the carrier tracking endpoint accepts. It equals shipment_id when the carrier tracks by waybill."
+        }
+      ],
+      "sources": [
+        {"field": "shipment_id", "file": "mrw-shipping-plugin/mcp_server/server.py"},
+        {"field": "shipment_id", "file": "nutralia-shipping/contracts/woo-odoo/mrw.json"},
+        {"field": "status", "file": "mrw-shipping-plugin/mcp_server/server.py"},
+        {"field": "status", "file": "mrw-shipping-plugin/docs/api-reference.md"},
+        {"field": "status", "file": "nutralia-shipping/fixtures/mrw-latest-status.json"},
+        {"field": "status_time", "file": "mrw-shipping-plugin/mcp_server/server.py"},
+        {"field": "tracking_reference", "file": "mrw-shipping-plugin/mcp_server/server.py"}
+      ],
+      "conformance_vectors": [
+        {
+          "id": "delivered",
+          "description": "The latest carrier event is an exact delivered state; the consumer must read delivered.",
+          "given": {"shipment_id": "SHIP-1", "latest_carrier_status": "delivered"},
+          "expected": {"status": "delivered"}
+        },
+        {
+          "id": "incident",
+          "description": "The latest carrier event is an incident; the consumer must read incident.",
+          "given": {"shipment_id": "SHIP-1", "latest_carrier_status": "incident"},
+          "expected": {"status": "incident"}
+        },
+        {
+          "id": "pending_delivery_is_not_delivered",
+          "description": "A pending-delivery event is not a delivery and must not normalize to delivered.",
+          "given": {"shipment_id": "SHIP-1", "latest_carrier_status": "pending_delivery"},
+          "expected": {"status": "pending"}
+        },
+        {
+          "id": "latest_event_wins",
+          "description": "A later non-delivered event overrides an earlier delivered one.",
+          "given": {
+            "shipment_id": "SHIP-1",
+            "earlier_carrier_status": "delivered",
+            "latest_carrier_status": "out_for_delivery"
+          },
+          "expected": {"status": "out_for_delivery"}
+        }
+      ]
+    },
+    {
+      "id": "shipping.shipment.create",
+      "description": "Create one shipment through the carrier and report its exact shipment identifier.",
+      "effect": "external_write",
+      "optional": false,
+      "completion_basis": "confirmed_mutation",
+      "required_facts": {
+        "facts": ["provider_outcome", "mutation", "targets", "provider_receipt"],
+        "receipt_kinds": []
+      },
+      "inputs": [
+        {
+          "name": "recipient_name",
+          "data_class": "personal_identifier",
+          "unit": "person or company name as printed on the label",
+          "meaning": "The recipient the carrier delivers to."
+        },
+        {
+          "name": "recipient_phone",
+          "data_class": "personal_identifier",
+          "unit": "national or international phone number",
+          "meaning": "The recipient phone the carrier uses for delivery notices."
+        },
+        {
+          "name": "recipient_address_line",
+          "data_class": "personal_identifier",
+          "unit": "street name and house number",
+          "meaning": "The complete street line the carrier delivers to, without a separate street and number split."
+        },
+        {
+          "name": "recipient_postcode",
+          "data_class": "non_personal",
+          "unit": "postal code as the carrier accepts it",
+          "meaning": "The recipient postal code."
+        },
+        {
+          "name": "recipient_city",
+          "data_class": "personal_identifier",
+          "unit": "city or locality name",
+          "meaning": "The recipient city or locality."
+        },
+        {
+          "name": "package_count",
+          "data_class": "non_personal",
+          "unit": "parcels",
+          "meaning": "How many parcels the shipment contains."
+        },
+        {
+          "name": "weight_kg",
+          "data_class": "non_personal",
+          "unit": "kilograms",
+          "meaning": "Total shipment weight in kilograms."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The carrier waybill created for this shipment."
+        },
+        {
+          "name": "status",
+          "data_class": "non_personal",
+          "unit": "normalized status token",
+          "meaning": "The created shipment state; created when the carrier accepted the shipment.",
+          "values": ["created"]
+        }
+      ],
+      "sources": [
+        {"field": "recipient_name", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "recipient_phone", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "recipient_address_line", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "recipient_address_line", "file": "nutralia-shipping/docs/operations.md"},
+        {"field": "recipient_postcode", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "recipient_city", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "package_count", "file": "nutralia-shipping/contracts/woo-odoo/packages.json"},
+        {"field": "package_count", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "weight_kg", "file": "nutralia-shipping/contracts/woo-odoo/packages.json"},
+        {"field": "weight_kg", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "shipment_id", "file": "nutralia-shipping/contracts/woo-odoo/mrw.json"},
+        {"field": "shipment_id", "file": "mrw-shipping-plugin/mcp_server/server.py"},
+        {"field": "status", "file": "mrw-shipping-plugin/mcp_server/server.py"}
+      ],
+      "conformance_vectors": [
+        {
+          "id": "create_returns_the_created_shipment",
+          "description": "A carrier acceptance with one waybill returns that exact shipment identifier and created status.",
+          "given": {
+            "recipient_name": "Recipient",
+            "recipient_phone": "600000000",
+            "recipient_address_line": "Example Street 1",
+            "recipient_postcode": "28001",
+            "recipient_city": "Madrid",
+            "package_count": 1,
+            "weight_kg": 1,
+            "carrier_waybill": "SHIP-1"
+          },
+          "expected": {"shipment_id": "SHIP-1", "status": "created"}
+        }
+      ]
+    },
+    {
+      "id": "shipping.shipment.cancel",
+      "description": "Cancel one exact shipment and report the carrier cancellation evidence.",
+      "effect": "external_write",
+      "optional": false,
+      "completion_basis": "confirmed_mutation",
+      "required_facts": {
+        "facts": ["provider_outcome", "mutation", "targets", "provider_receipt"],
+        "receipt_kinds": []
+      },
+      "inputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The carrier waybill to cancel."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The shipment identifier the cancellation refers to."
+        },
+        {
+          "name": "status",
+          "data_class": "non_personal",
+          "unit": "normalized status token",
+          "meaning": "The shipment state after cancellation; cancelled only after the carrier confirms the cancellation.",
+          "values": ["cancelled"]
+        }
+      ],
+      "sources": [
+        {"field": "shipment_id", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "shipment_id", "file": "nutralia-shipping/contracts/woo-odoo/mrw.json"},
+        {"field": "status", "file": "mrw-shipping-plugin/mcp_server/server.py"}
+      ],
+      "conformance_vectors": [
+        {
+          "id": "cancel_returns_cancelled",
+          "description": "Confirmed carrier cancellation returns the exact shipment and cancelled status.",
+          "given": {"shipment_id": "SHIP-1", "carrier_cancelled": true},
+          "expected": {"shipment_id": "SHIP-1", "status": "cancelled"}
+        }
+      ]
+    },
+    {
+      "id": "shipping.shipment.label",
+      "description": "Retrieve the printable label file of one exact shipment.",
+      "effect": "read",
+      "optional": false,
+      "completion_basis": null,
+      "required_facts": {
+        "facts": [],
+        "receipt_kinds": []
+      },
+      "inputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The carrier waybill whose label is requested."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "label",
+          "data_class": "personal_content",
+          "unit": "PDF file",
+          "meaning": "The label file for the exact shipment.",
+          "artifact_media_types": ["application/pdf"]
+        }
+      ],
+      "sources": [
+        {"field": "shipment_id", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "label", "file": "nutralia-shipping/contracts/woo-odoo/labels.json"},
+        {"field": "label", "file": "nutralia-shipping/contracts/woo-odoo/mrw.json"}
+      ],
+      "conformance_vectors": [
+        {
+          "id": "label_is_a_pdf_artifact",
+          "description": "A carrier label is returned as an application/pdf artifact for the exact shipment.",
+          "given": {"shipment_id": "SHIP-1", "carrier_label_available": true},
+          "expected": {"label": {"media_type": "application/pdf"}}
+        }
+      ]
+    },
+    {
+      "id": "shipping.shipment.confirm",
+      "description": "Confirm one exact shipment in the carrier portal and verify the readback. Implement this optional verb only on carriers that have a confirmation step.",
+      "effect": "external_write",
+      "optional": true,
+      "completion_basis": "verified_readback",
+      "required_facts": {
+        "facts": ["provider_outcome", "mutation", "verification", "targets", "provider_receipt"],
+        "receipt_kinds": []
+      },
+      "inputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The carrier waybill to confirm."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "shipment_id",
+          "data_class": "operational_identifier",
+          "unit": "exact carrier shipment identifier",
+          "meaning": "The shipment identifier the confirmation refers to."
+        },
+        {
+          "name": "status",
+          "data_class": "non_personal",
+          "unit": "normalized status token",
+          "meaning": "The confirmed shipment state; confirmed after the carrier readback proves it.",
+          "values": ["confirmed"]
+        }
+      ],
+      "sources": [
+        {"field": "shipment_id", "file": "mrw-shipping-plugin/plugin.json"},
+        {"field": "shipment_id", "file": "nutralia-shipping/contracts/woo-odoo/gateway.json"},
+        {"field": "status", "file": "mrw-shipping-plugin/mcp_server/server.py"}
+      ],
+      "conformance_vectors": [
+        {
+          "id": "confirm_returns_confirmed_after_readback",
+          "description": "A confirmed portal candidate returns the exact shipment and confirmed status after readback.",
+          "given": {"shipment_id": "SHIP-1", "carrier_confirmed": true},
+          "expected": {"shipment_id": "SHIP-1", "status": "confirmed"}
+        }
+      ]
+    }
+  ]
+}

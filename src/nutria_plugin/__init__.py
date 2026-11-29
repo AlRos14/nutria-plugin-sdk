@@ -3,7 +3,14 @@
 Public API
 ----------
 Models:
-    PluginManifest, PluginPaths, PluginScope, PluginRuntimeType, CapabilityDomain
+    PluginManifest, PluginPaths, PluginScope, PluginRuntimeType, CapabilityDomain,
+    FamilyDefinition, FamilyVerb, FamilyField
+
+Domains:
+    domain_root, canonical_domain, is_valid_domain, normalize_domains
+
+Capability families:
+    load_family, family_verb, check_family_conformance
 
 Bundle operations:
     load_plugin_bundle, extract_plugin_bundle, validate_zip
@@ -71,7 +78,45 @@ from .prepared_preview import (
     receipt_field_for_control,
     required_receipt_fields,
 )
-from .domains import CapabilityDomain, CAPABILITY_DOMAIN_IDS, DOMAIN_LABELS
+from .domains import (
+    BUSINESS_DOMAIN_ROOTS,
+    CAPABILITY_DOMAIN_IDS,
+    DEPRECATED_DOMAIN_ALIASES,
+    DOMAIN_LABELS,
+    CapabilityDomain,
+    canonical_domain,
+    domain_root,
+    is_valid_domain,
+    normalize_domains,
+)
+from .families import (
+    FAMILY_COMPLETION_BASIS_MISMATCH,
+    FAMILY_DATA_INVALID,
+    FAMILY_DOMAIN_OUTSIDE_ROOT,
+    FAMILY_EFFECT_MISMATCH,
+    FAMILY_INCOMPATIBLE_INPUT_DATA_CLASS,
+    FAMILY_INCOMPATIBLE_OUTPUT_DATA_CLASS,
+    FAMILY_INVALID_REFERENCE,
+    FAMILY_MISSING_INPUT,
+    FAMILY_MISSING_OUTPUT,
+    FAMILY_OUTPUT_ARTIFACT_SPEC_MISSING,
+    FAMILY_OUTPUT_MEDIA_TYPE,
+    FAMILY_OUTPUT_NOT_ARTIFACT,
+    FAMILY_UNKNOWN_MAJOR,
+    FAMILY_UNKNOWN_ROOT,
+    FAMILY_UNKNOWN_VERB,
+    FamilyConformanceVector,
+    FamilyDefinition,
+    FamilyField,
+    FamilyFieldSource,
+    FamilyLookupError,
+    FamilyRequiredFacts,
+    FamilyVerb,
+    check_family_conformance,
+    family_roots,
+    family_verb,
+    load_family,
+)
 from .hierarchy import (
     AttributeOperation,
     ChildValue,
@@ -130,7 +175,7 @@ from .artifacts import (
 from .operation_facts import OPERATION_FACTS_KEY, OperationFacts, TargetFact, extract_operation_facts
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.9.0"
+_FALLBACK_VERSION = "0.10.0"
 
 
 def _source_checkout_version() -> str | None:
@@ -180,7 +225,40 @@ __all__ = [
     "PluginRuntimeType",
     "CapabilityDomain",
     "CAPABILITY_DOMAIN_IDS",
+    "BUSINESS_DOMAIN_ROOTS",
+    "DEPRECATED_DOMAIN_ALIASES",
     "DOMAIN_LABELS",
+    "canonical_domain",
+    "domain_root",
+    "is_valid_domain",
+    "normalize_domains",
+    # Capability families
+    "FamilyConformanceVector",
+    "FamilyDefinition",
+    "FamilyField",
+    "FamilyFieldSource",
+    "FamilyLookupError",
+    "FamilyRequiredFacts",
+    "FamilyVerb",
+    "check_family_conformance",
+    "family_roots",
+    "family_verb",
+    "load_family",
+    "FAMILY_INVALID_REFERENCE",
+    "FAMILY_UNKNOWN_ROOT",
+    "FAMILY_DATA_INVALID",
+    "FAMILY_UNKNOWN_MAJOR",
+    "FAMILY_UNKNOWN_VERB",
+    "FAMILY_DOMAIN_OUTSIDE_ROOT",
+    "FAMILY_EFFECT_MISMATCH",
+    "FAMILY_MISSING_INPUT",
+    "FAMILY_MISSING_OUTPUT",
+    "FAMILY_INCOMPATIBLE_INPUT_DATA_CLASS",
+    "FAMILY_INCOMPATIBLE_OUTPUT_DATA_CLASS",
+    "FAMILY_OUTPUT_NOT_ARTIFACT",
+    "FAMILY_OUTPUT_ARTIFACT_SPEC_MISSING",
+    "FAMILY_OUTPUT_MEDIA_TYPE",
+    "FAMILY_COMPLETION_BASIS_MISMATCH",
     "PluginAdminExtension",
     "PluginAdminExtensionKind",
     "PluginAdminExtensionPlacement",

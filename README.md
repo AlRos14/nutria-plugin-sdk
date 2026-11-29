@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.9.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.10.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -12,6 +12,12 @@ ChatBotNutralia owns task context, reviewable drafts, revisions, approval,
 idempotency, and completion receipts. Plugins own authoritative provider reads
 and exact delivery of an approved snapshot.
 
+SDK 0.10 adds a domain tree (closed business roots and provider subdomains, with
+the 0.9 provider ids as deprecated aliases) and capability families: shared
+contracts for a fixed consumer, declared with `capability.implements` and checked
+against packaged family data (`shipping@1` is the first). See
+[docs/capability-families.md](docs/capability-families.md).
+
 ## Building a plugin
 
 Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
@@ -19,7 +25,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.9.0
+uv add nutria-plugin==0.10.0
 ```
 
 ## Scaffold and validate

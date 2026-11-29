@@ -1,0 +1,60 @@
+{
+  "schema_version": "6.0",
+  "id": "legacy-shipping",
+  "name": "Legacy shipping",
+  "version": "0.9.0",
+  "description": "A 0.9 manifest whose provider domain must keep validating in 0.10.",
+  "author": "Nutria",
+  "runtime_types": ["declarative_api"],
+  "capabilities": [
+    {
+      "id": "legacy.shipments.read",
+      "title": "Read one shipment",
+      "description": "Read one shipment from the legacy carrier domain.",
+      "domains": ["mrw"],
+      "effect": "read",
+      "effect_scope": "world",
+      "tool": "read_shipment",
+      "connection_id": "legacy",
+      "requirements": {
+        "authority": "read",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "optional"
+      },
+      "exposure": "model",
+      "inputs": [
+        {
+          "kind": "value",
+          "semantic_field": "shipment_id",
+          "argument_name": "shipment_id",
+          "data_class": "operational_identifier",
+          "accepted_origins": ["current_user"]
+        }
+      ],
+      "produces": [
+        {
+          "result_path": ".shipment",
+          "resource_type": "legacy.shipment",
+          "output_name": "shipment",
+          "data_class": "personal_identifier"
+        }
+      ]
+    }
+  ],
+  "world_providers": [
+    {
+      "id": "legacy",
+      "title": "Legacy shipping",
+      "description": "Authoritative legacy carrier records.",
+      "connection_id": "legacy",
+      "resource_types": [
+        {
+          "id": "legacy.shipment",
+          "title": "Legacy shipment",
+          "description": "One legacy carrier shipment.",
+          "identity_fields": ["shipment_id"]
+        }
+      ]
+    }
+  ]
+}

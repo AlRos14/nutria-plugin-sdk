@@ -7,12 +7,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .domains import CAPABILITY_DOMAIN_IDS, normalize_domains
+from .domains import is_valid_domain, normalize_domains
 from .hierarchy import HierarchicalAttributeDescriptor
 
 
 _RESOURCE_TYPE_PATTERN = r"^[a-z][a-z0-9_.-]{0,127}$"
 _MEDIA_TYPE_PATTERN = r"^[a-z0-9!#$&^_.+-]+/(?:[a-z0-9!#$&^_.+-]+|\*)$"
+_FAMILY_VERB_REF_PATTERN = (
+    r"^[a-z][a-z0-9_]{0,40}(?:\.[a-z][a-z0-9_]{0,40}){2}@[1-9][0-9]*$"
+)
 
 #: Maximum artifact payload size, matching the Host artifact store's per-file limit.
 MAX_ARTIFACT_BYTES = 26_214_400
@@ -145,6 +148,13 @@ class CompletionDescriptor(BaseModel):
 
 
 class ResourceType(str, Enum):
+    """Stable resource type identifiers.
+
+    Provider-named members (``email_*``, ``whatsapp_*``, ``trello_*``, ``mrw_*``) are deprecated
+    since SDK 0.10: a plugin declares its own namespaced resource types in ``world_providers``.
+    They remain accepted with their current meaning until 1.0; 0.10 emits no warning for them.
+    """
+
     TENANT = "tenant"
     CLIENT = "client"
     BRAND = "brand"
@@ -168,14 +178,15 @@ class ResourceType(str, Enum):
     ARTIFACT = "artifact"
     CAPABILITY = "capability"
     CUSTOMER = "customer"
+    PRODUCT = "product"
+    FILE = "file"
+    TASK = "task"
+    # Deprecated provider-named members. Declare a namespaced resource type instead.
     EMAIL_THREAD = "email_thread"
     EMAIL_MESSAGE = "email_message"
     WHATSAPP_CHAT = "whatsapp_chat"
     WHATSAPP_MESSAGE = "whatsapp_message"
     WHATSAPP_ATTACHMENT = "whatsapp_attachment"
-    PRODUCT = "product"
-    FILE = "file"
-    TASK = "task"
     TRELLO_BOARD = "trello_board"
     TRELLO_CARD = "trello_card"
     TRELLO_LABEL = "trello_label"
@@ -413,6 +424,9 @@ class CapabilityDescriptor(BaseModel):
     title: str = Field(..., min_length=1, max_length=160)
     description: str = Field(..., min_length=1, max_length=2_000)
     domains: list[str] = Field(..., min_length=1)
+    #: Family verbs this capability implements, as ``<verb id>@<major>``. Optional; a 0.9
+    #: manifest that does not use it is unchanged.
+    implements: list[str] = Field(default_factory=list)
     effect: CapabilityEffect
     effect_scope: EffectScope
     tool: str = Field(..., pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,127}$")
@@ -442,9 +456,27 @@ class CapabilityDescriptor(BaseModel):
         normalized = normalize_domains(value)
         if len(normalized) != len(value):
             raise ValueError("capability domains must not contain duplicates")
-        if any(domain not in CAPABILITY_DOMAIN_IDS for domain in normalized):
-            raise ValueError("capability domains must use the stable domain registry")
+        if any(not is_valid_domain(domain) for domain in normalized):
+            raise ValueError(
+                "capability domains must use a known business root or <root>.<slug> subdomain"
+            )
         return list(normalized)
+
+    @field_validator("implements")
+    @classmethod
+    def _validate_implements(cls, value: list[str]) -> list[str]:
+        import re
+
+        cleaned = [str(item).strip() for item in value]
+        if len(cleaned) != len(set(cleaned)):
+            raise ValueError("capability implements must not repeat a family verb")
+        for item in cleaned:
+            if not re.fullmatch(_FAMILY_VERB_REF_PATTERN, item):
+                raise ValueError(
+                    "capability implements entries must use '<verb id>@<major>', "
+                    "for example 'shipping.shipment.create@1'"
+                )
+        return cleaned
 
     @model_validator(mode="after")
     def _validate_contract(self) -> "CapabilityDescriptor":
@@ -516,6 +548,21 @@ class CapabilityDescriptor(BaseModel):
         output_names = [item.output_name for item in self.produces]
         if len(output_names) != len(set(output_names)):
             raise ValueError("capability outputs must not repeat output names")
+        # A root that carries a family contract is claimed by implementing one of its verbs. A
+        # capability outside the family declares a provider subdomain instead.
+        from .families import family_roots
+
+        declared_family_roots = {reference.split(".", 1)[0] for reference in self.implements}
+        bare_family_roots = sorted(
+            (set(self.domains) & family_roots()) - declared_family_roots
+        )
+        if bare_family_roots:
+            raise ValueError(
+                "capability domain "
+                + ", ".join(repr(item) for item in bare_family_roots)
+                + " is a family root; declare a provider subdomain <root>.<slug> "
+                "or implement a verb of that family"
+            )
         # --- effect / effect_scope / completion coherence -------------------------------
         if self.effect == CapabilityEffect.EXTERNAL_WRITE and self.exposure == CapabilityExposure.MODEL:
             if self.prepared_action is None:
@@ -555,4 +602,12 @@ class CapabilityDescriptor(BaseModel):
         }:
             if not self.inputs:
                 raise ValueError("model-selectable writes require declared inputs")
+        if self.implements:
+            from .families import check_family_conformance
+
+            violations = check_family_conformance(self)
+            if violations:
+                raise ValueError(
+                    "capability family conformance failed: " + "; ".join(violations)
+                )
         return self

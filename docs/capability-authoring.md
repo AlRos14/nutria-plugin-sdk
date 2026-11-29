@@ -163,7 +163,39 @@ and scope**; the provider materializes it. The contract is domain-neutral (`nutr
   `provider_representation`. Completion is still concluded by the Host from the declared contract, and the
   Agent decides whether the Objective is complete.
 
-## 7. Validation errors
+## 7. Capability families
+
+A capability family is a shared contract for a fixed consumer (a Host component, an automation or a
+store rule) that must use any provider without knowing which one it is. Family data is packaged with
+the SDK (`src/nutria_plugin/families/<root>.json`); the rule book is
+[capability-families.md](capability-families.md).
+
+A capability opts in with `implements`, for example:
+
+```json
+"domains": ["shipping.acme"],
+"implements": ["shipping.shipment.create@1"]
+```
+
+`implements` is optional and additive. The SDK validates every entry when the manifest loads and
+`check_family_conformance(capability)` returns stable violation codes for tests. A conforming
+capability:
+
+- has a domain below the family root (`shipping` or `shipping.<slug>`);
+- matches the verb effect and, for effects, the family `completion_basis`;
+- declares one input per required family field, by `semantic_field`, and one output per required
+  field, by `output_name`, with the same `data_class`;
+- for an artifact field, produces `resource_type: artifact` with an `artifact` spec that accepts the
+  family media type.
+
+Use `load_family(root, major)` to read the fields and `family_verb("<verb id>@<major>")` to obtain the
+`conformance_vectors` your tests run against a fake provider. Do not add family-specific logic to the
+SDK: a family is data, and shared domain logic belongs to a domain kit outside it.
+
+The first family is `shipping@1`: tracking (with `delivered` and `incident`), create, cancel, the
+label PDF and the optional carrier confirmation step.
+
+## 8. Validation errors
 
 | Error | Fix |
 | --- | --- |
@@ -183,3 +215,9 @@ and scope**; the provider materializes it. The contract is domain-neutral (`nutr
 | `verified requires a mutation fact other than none` | Report the mutation you verified. |
 | `partial operations must report at least two targets` | Report per-target outcomes. |
 | `verified operations cannot report mismatched fields` | Report `verification: "mismatch"`. |
+| `capability family conformance failed: missing_family_input:<field>` | Declare the required family input by `semantic_field`. |
+| `capability family conformance failed: missing_family_output:<field>` | Declare one output per required family field, by `output_name`. |
+| `capability family conformance failed: incompatible_family_input_data_class:<field>` | Use the family `data_class` (0.10 requires the same class). |
+| `capability family conformance failed: family_domain_outside_root:<verb>` | Declare the family root or a subdomain of it. |
+| `capability family conformance failed: unknown_family_verb:<verb>` | Check the verb id and major in `src/nutria_plugin/families/`. |
+| `capability family conformance failed: family_completion_basis_mismatch:<verb>` | Match the family completion basis. |

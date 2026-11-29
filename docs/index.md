@@ -1,6 +1,6 @@
 # nutria-plugin SDK documentation
 
-Developer reference for SDK `0.8.0` and manifest schema `6.0`.
+Developer reference for SDK `0.10.0` and manifest schema `6.0`.
 
 | Document | Purpose |
 |---|---|
@@ -8,8 +8,8 @@ Developer reference for SDK `0.8.0` and manifest schema `6.0`.
 | [quickstart.md](quickstart.md) | Build a strict schema 6.0 plugin |
 | [migration-6.0.md](migration-6.0.md) | Migrate a 5.0 plugin to 6.0 |
 | [manifest.md](manifest.md) | Manifest, capability, and provider contracts |
-| [capability-authoring.md](capability-authoring.md) | Effect scope, completion, operation facts, data classes, PreparedActions, validation errors |
-| [capability-families.md](capability-families.md) | When and how to create or edit a shared contract several providers implement |
+| [capability-authoring.md](capability-authoring.md) | Effect scope, completion, operation facts, data classes, PreparedActions, families, validation errors |
+| [capability-families.md](capability-families.md) | Domain tree, family data format, `implements`, validator and `shipping@1` |
 | [outside-audience.md](outside-audience.md) | Capabilities offered to an outside audience, scoped to the conversation contact |
 | [reviewable-actions.md](reviewable-actions.md) | Host-owned drafts and external delivery |
 | [python-api.md](python-api.md) | Public Python API |

@@ -11,20 +11,20 @@ are read-only for this task.
 - Build one Nutria plugin for Correos. Port the WooCommerce integration's preregister create/read/cancel, label, and
   Trackpub tracking flows. Trackpub uses its own Developer Portal application credentials, separate from the
   preregister/Labels application credentials.
-- The future shared shipping family will be implemented by this plugin. Shared shipping logic such as address and
-  package normalization and tracking snapshots belongs in a shipping kit in `nutralia-shipping`; the pack step will
-  copy the pinned kit into the plugin. The SDK and Host do not import the kit.
+- The `shipping@1` family will be implemented by this plugin. Shared shipping logic such as address and package
+  normalization and tracking snapshots belongs in a shipping kit in `nutralia-shipping`; the pack step will copy the
+  pinned kit into the plugin. The SDK and Host do not import the kit.
 - No Host provider selector is planned. Company context documents state the carrier preference; if the request and
   context do not choose a carrier, the agent asks.
 
 ## SDK availability and domains
 
-The shipping family and domain tree are planned for SDK 0.10 and are not available in SDK 0.8.0. The planned domain
-root is `shipping`, with provider subdomain `shipping.correos`; the planned family is `shipping`.
-
-Until that SDK release, use the current manifest schema and `domains: ["external"]`. Do not add a family declaration
-or use `shipping` / `shipping.correos` as if they were current SDK domains. The family is declarative contract data;
-provider-specific API code stays in the plugin, and shared domain code stays in the shipping kit.
+SDK 0.10 provides the domain tree and the `shipping@1` family. Declare `domains: ["shipping.correos"]` and implement
+the family verbs the plugin really supports: `shipping.shipment.tracking@1`, `shipping.shipment.create@1`,
+`shipping.shipment.cancel@1`, `shipping.shipment.label@1` and `shipping.shipment.confirm@1` only where Correos has
+that step. Declare one output binding per required family output field, as described in the guide and
+`docs/capability-families.md`. Do not copy the family data into the plugin: it is declarative contract data in the
+SDK; provider-specific API code stays in the plugin, and shared domain code stays in the shipping kit.
 
 ## Repository
 
@@ -43,7 +43,7 @@ credential values in per-store secrets/settings, never in the repository or ZIP.
 
 ## Planned capabilities
 
-These are design targets, not a claim that a shipping family or artifact contract exists in SDK 0.8.0:
+These are the `shipping@1` verbs plus the plugin's provider extensions:
 
 | Operation | Intended behavior |
 |---|---|
@@ -52,15 +52,14 @@ These are design targets, not a claim that a shipping family or artifact contrac
 | Tracking read | Read Trackpub events; expose delivered only when every package is delivered. |
 | Shipment create | Prepared preregistration with exact packages, addresses, product and service. |
 | Shipment cancel | Prepared cancellation with package-level verification; report partial or unknown outcomes honestly. |
-| Label | Print the requested Correos PDF and return it through the future SDK artifact output contract. |
+| Label | Print the requested Correos PDF and return it through the SDK artifact output contract. |
 
-For SDK 0.8.0, a label PDF cannot be returned as an artifact. The SDK 0.9 artifact input/output work is planned, not
-released. Do not put base64 PDF data in a tool result or promise a downloadable file before that contract is available.
-The product does not require a public download URL.
+The 0.10 SDK carries the artifact output contract: declare `resource_type: artifact` with an `artifact` spec
+(`application/pdf`), return `{name, media_type, byte_size, sha256, content_base64}`, and let the Host store the file.
+Do not put base64 PDF data in a free-form tool result. The product does not require a public download URL.
 
-The future `shipping` family is planned to cover create, cancel, tracking with a delivered fact, labels, and confirm
-where Correos supports it. It will be added only after the SDK family mechanism and domains are released; do not add
-planned manifest fields to the current plugin manifest.
+The `shipping@1` family covers create, cancel, tracking with `delivered` and `incident`, labels and the optional
+confirmation step. Implement it in the manifest; do not add planned fields or a second family vocabulary.
 
 ## Porting references
 

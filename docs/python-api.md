@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.8.0 exposes the strict schema 6.0 API.
+SDK 0.10.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -24,6 +24,10 @@ from nutria_plugin import (
     check_receipt_bindings, assert_receipt_bindings,
     assert_server_receipt_bindings, host_controlled_tools,
     assert_host_preserves_receipt,
+    CapabilityDomain, BUSINESS_DOMAIN_ROOTS, DEPRECATED_DOMAIN_ALIASES,
+    canonical_domain, domain_root, is_valid_domain, normalize_domains,
+    FamilyDefinition, FamilyVerb, FamilyField, FamilyConformanceVector,
+    FamilyLookupError, load_family, family_verb, check_family_conformance,
 )
 ```
 
@@ -112,3 +116,27 @@ assert_host_preserves_receipt(host_tool_result, preview, input_schema=tool_input
 A tool argument marked `x-nutria-host-control` binds a top-level `receipt` field. The shared
 `RECEIPT_CONFORMANCE_VECTORS` cover a populated receipt, a missing receipt, and empty fields. See
 `reviewable-actions.md`.
+
+## Domains and capability families
+
+```python
+from nutria_plugin import (
+    canonical_domain, domain_root, is_valid_domain, normalize_domains,
+    load_family, family_verb, check_family_conformance,
+)
+
+canonical_domain("mrw")          # "shipping.mrw"; the manifest value is not rewritten
+domain_root("shipping.mrw")      # "shipping"
+is_valid_domain("shipping.acme") # True
+normalize_domains(["mrw"])       # ("mrw",) plus a DeprecationWarning
+
+family = load_family("shipping", 1)
+verb = family_verb("shipping.shipment.create@1")
+violations = check_family_conformance(capability)  # [] when every implements entry conforms
+```
+
+`normalize_domains` keeps the declared value (the Host reads it) and only warns for a 0.9 alias.
+`check_family_conformance` returns stable codes such as `missing_family_input:<field>`,
+`family_domain_outside_root:<verb>`, `family_effect_mismatch:<verb>` and
+`family_completion_basis_mismatch:<verb>`; the full table is in
+[capability-families.md](capability-families.md).

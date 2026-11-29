@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.9.0** (manifest schema `6.0`).
+**Last verified against SDK 0.10.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -247,7 +247,8 @@ list `zeep`). A new dependency is a Host change and needs the owner.
 |---|---|
 | `capability.id` | stable dotted id, `<vendor>.<resource>.<verb>` |
 | `capability.title`, `capability.description` | what it does, in business terms |
-| `capability.domains` | closed list: `products`, `orders`, `whatsapp`, `email`, `mrw`, `trello`, `tasks`, `external` (`src/nutria_plugin/domains.py`). A new domain is an SDK release plus a Host upgrade |
+| `capability.domains` | a closed business root (`products`, `orders`, `shipping`, `messaging`, `tasks`, `content`, `erp`, `external`) or a provider subdomain `<root>.<slug>` (`shipping.mrw`). The 0.9 ids `whatsapp`, `email`, `mrw`, `trello` stay valid as deprecated aliases, kept exactly as declared (`src/nutria_plugin/domains.py`). A new root is an SDK release plus a Host upgrade |
+| `capability.implements` | optional family verbs as `<verb id>@<major>`, for example `shipping.shipment.create@1`; validated against the packaged family data (`src/nutria_plugin/families`) |
 | `capability.effect` | `read`, `write`, `external_write` |
 | `capability.effect_scope` | `agent_local`, `internal_state`, `lifecycle`, `world` |
 | `capability.tool` | exact MCP tool name |
@@ -360,7 +361,55 @@ documents carry frontmatter such as `loading: domain` and `domains` (`MRW:contex
 `resource_type.identity_fields`, `resource_type.version_field`, `resource_type.search_capability`,
 `resource_type.inspect_capability`, `resource_type.ttl_seconds`, `resource_type.projections`. Every
 `resource_type` produced by a capability must be declared by the provider of its connection (except
-`task`, `artifact`, `prepared_action`).
+`task`, `artifact`, `prepared_action`). Declare namespaced resource types such as `acme.note`: the
+provider-named `ResourceType` members (`email_*`, `whatsapp_*`, `trello_*`, `mrw_*`) are deprecated
+since 0.10, remain accepted unchanged until 1.0, and emit no warning in 0.10.
+
+### 4.7 Domains and capability families
+
+Domains form a tree (`src/nutria_plugin/domains.py`). The business roots are closed in the SDK:
+`products`, `orders`, `shipping`, `messaging`, `tasks`, `content`, `erp`, `external`. A plugin declares
+one provider subdomain of a root, `<root>.<slug>`, with slug pattern `^[a-z][a-z0-9_]{1,40}$`; the SDK
+validates the root and the shape, never the provider name. Use `domain_root` for the root of one id,
+`canonical_domain` for its tree id and `is_valid_domain` for a check. The 0.9 ids `mrw`, `whatsapp`,
+`email` and `trello` remain valid **as declared** as deprecated aliases until 1.0: `normalize_domains`
+emits a DeprecationWarning and does not rewrite them, so the Host keeps reading the alias. A bare root
+that carries a family (`shipping`) is claimed by implementing one of its verbs; a capability outside
+the family declares a subdomain such as `shipping.acme`.
+
+A **family** is a shared contract that a fixed consumer uses without knowing the provider. The family
+data is packaged with the SDK in `src/nutria_plugin/families/<root>.json`: the verbs, their effect,
+required inputs and outputs with `name`, `data_class`, `unit` and `meaning`, the required operation
+facts, the completion basis, the source files and the conformance vectors. `load_family(root, major)`
+and `family_verb("<verb id>@<major>")` read it. The first family is `shipping@1`; see
+`docs/capability-families.md`.
+
+Declare the verbs in the manifest:
+
+```json
+"domains": ["shipping.acme"],
+"implements": ["shipping.shipment.create@1"]
+```
+
+The SDK validates every `capability.implements` entry when the manifest is loaded, and
+`check_family_conformance(capability)` returns the same stable violation codes for your tests:
+
+- the verb exists in the family data at that `major`;
+- the capability domains include the family root or a subdomain of it;
+- every required input field matches an input `semantic_field` and every required output field
+  matches an output `output_name`, with the same `data_class`;
+- the effect matches; an effect verb also matches the family `completion_basis`;
+- an artifact output is `resource_type: artifact` with an `artifact` spec that accepts the family
+  media type.
+
+The codes are `unknown_family_root`, `family_data_invalid`, `unknown_family_major`,
+`unknown_family_verb`, `invalid_family_reference`, `family_domain_outside_root`,
+`family_effect_mismatch`, `missing_family_input`, `missing_family_output`,
+`incompatible_family_input_data_class`, `incompatible_family_output_data_class`,
+`family_output_not_artifact`, `family_output_artifact_spec_missing`,
+`family_output_media_type_not_accepted` and `family_completion_basis_mismatch`, each followed by
+`:<detail>` naming the verb, field or media type.
+Family data and the validator are generic; the SDK contains no shipping logic.
 
 ## 5. Preview → approval → execute → receipt
 
@@ -643,6 +692,8 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `validate_operation_facts(capability, facts)` | facts can satisfy the declared contract |
 | `apply_conversation_scope(capability, arguments, contact)` | the outside-audience rule |
 | `apply_attribute_operation(...)` | oracle for hierarchical writes |
+| `check_family_conformance(capability)` | every `implements` entry matches the packaged family data (returns violation codes) |
+| `load_family(root, major)`, `family_verb(verb_ref)`, `FamilyDefinition`, `FamilyVerb` | read the family fields and the `conformance_vectors` your tests run |
 | `ownership_from_event_payload(payload)` | your event payload is understood |
 
 Required test set (see `MRW:tests/`):
@@ -663,6 +714,10 @@ Required test set (see `MRW:tests/`):
    `ARTIFACT_MEDIA_TYPE_NOT_ACCEPTED`, and a preview that echoes the descriptor without
    `content_base64`; output tests cover a valid artifact and wrong SHA-256, wrong size, oversize, and
    missing content.
+9. Families: run `check_family_conformance` over every capability, and for each declared `implements`
+   run the `conformance_vectors` from `family_verb(verb_ref)` against your fake provider. For
+   `shipping@1` tracking this includes the `delivered` and `incident` cases and the rule that a later
+   event wins.
 
 Fake provider pattern: replace the single transport function of your server
 (`_gateway_request`, `_soap_call_sagec` in `MRW:mcp_server/server.py`) with a recording fake, or inject
@@ -700,7 +755,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.9.0,<0.10`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.10.0,<0.11`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -744,7 +799,8 @@ installs (`Host:src/api/routers/admin_plugins.py`). Signature checking is warn-o
 configure secrets and settings, enable, add the connection id to the agent's `allowed_connections`, and
 restart the API if you installed by CLI while it was running (to verify whether a restart is needed for
 your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml` pins
-`nutria-plugin>=0.9.0,<0.10`).
+`nutria-plugin>=0.9.0,<0.10` as of this writing). A plugin that declares `capability.implements`
+needs the Host on SDK 0.10; upgrade the Host before releasing that plugin.
 
 ### 11.3 Live-test checklist
 
@@ -769,7 +825,7 @@ your case). The Host must run an SDK that accepts your manifest (`Host:pyproject
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.9.0,<0.10` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.10.0,<0.11` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

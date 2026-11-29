@@ -1,7 +1,7 @@
 # plugin.json manifest reference
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
-capability authority, prepared-action provider defaults, and provider topology. SDK 0.9.0 accepts exactly schema
+capability authority, prepared-action provider defaults, and provider topology. SDK 0.10.0 accepts exactly schema
 `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -26,6 +26,11 @@ and `signature`. A `compatibility` field is not part of schema 6.0.
 Each capability declares:
 
 - stable `id`, `title`, and `description`;
+- `domains`: a closed business root (`products`, `orders`, `shipping`, `messaging`, `tasks`,
+  `content`, `erp`, `external`) or a provider subdomain `<root>.<slug>`; the 0.9 ids `whatsapp`,
+  `email`, `mrw`, `trello` remain valid as deprecated aliases, kept as declared;
+- optional `implements`: family verbs as `<verb id>@<major>`, validated against the packaged family
+  data (see [capability-families.md](capability-families.md));
 - `effect`: `read`, `write`, or `external_write` (the authority/mutation dimension);
 - `effect_scope`: `agent_local`, `internal_state`, `lifecycle`, or `world` (where the effect lands);
 - concrete `tool` and optional `connection_id`;
@@ -39,6 +44,11 @@ Each capability declares:
 `host` and `admin` exposure require `non_callable_reason` with a stable code and
 safe summary. `model` exposure must not declare it. Hosts structurally promote
 task-owned resource bindings to effective `task_context: "required"`.
+
+Provider-named `ResourceType` members (`email_*`, `whatsapp_*`, `trello_*`,
+`mrw_*`) are deprecated since 0.10. They remain accepted unchanged until 1.0 and
+emit no warning; new plugins declare namespaced resource types in
+`world_providers`.
 
 ### Effect and effect scope
 

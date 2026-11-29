@@ -1,12 +1,53 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (unreleased)
 
-Documentation only; no change to the package.
+Additive: every 0.9 manifest keeps validating and declaring a 0.9 provider domain exactly as written.
+This section contains delivery A (domains and families); delivery B adds accounts and connection
+health here.
+
+### Domains in a tree
+
+- Domains are now a tree: closed business roots (`products`, `orders`, `shipping`, `messaging`,
+  `tasks`, `content`, `erp`, `external`) and one provider subdomain per plugin, `<root>.<slug>`.
+  The SDK validates the root and the slug pattern, never the provider name.
+- The 0.9 provider ids `mrw`, `whatsapp`, `email` and `trello` remain valid **as declared** as
+  deprecated aliases until 1.0. Validation emits `DeprecationWarning`; `normalize_domains` does not
+  rewrite the value, so a 0.9 Host keeps reading it.
+- Add `BUSINESS_DOMAIN_ROOTS`, `DEPRECATED_DOMAIN_ALIASES`, `domain_root`, `canonical_domain` and
+  `is_valid_domain`. Add Spanish labels for the new roots. A bare family root is claimed by
+  implementing a verb of that family; other capabilities use a provider subdomain.
+- Mark the provider-named `ResourceType` members (`email_*`, `whatsapp_*`, `trello_*`, `mrw_*`) as
+  deprecated in their docstring and docs. They remain accepted unchanged until 1.0 and emit no warning
+  in 0.10; plugins declare namespaced resource types in `world_providers`.
+
+### Capability families
+
+- Package family data as `src/nutria_plugin/families/<root>.json` (shipped in the wheel) and validate
+  it with `FamilyDefinition`/`FamilyVerb` models (`extra: forbid`).
+- Add optional `capability.implements: ["<verb id>@<major>"]` (default empty). Every entry is checked
+  when the manifest loads: the verb exists at that major, the domain tree contains the family root,
+  the effect and completion basis match, and declared inputs/outputs cover every required field with
+  the same `data_class`.
+- Add `load_family(root, major)`, `family_verb(verb_ref)` and
+  `check_family_conformance(capability)`, with stable violation codes
+  (`unknown_family_verb`, `unknown_family_major`, `missing_family_input`,
+  `incompatible_family_output_data_class`, `family_effect_mismatch`, ...).
+- Publish the `shipping@1` family with only the fields its fixed consumer reads: tracking
+  (`shipment_id`, normalized `status` including `delivered` and `incident`, `status_time`,
+  `tracking_reference`), create (minimal recipient and package fields), cancel, label as an
+  `application/pdf` artifact and the optional carrier confirmation. Every field names its source file
+  in the family data.
+- Add `tests/test_domains_tree.py` and `tests/test_families.py`, including a 0.9 manifest fixture with
+  `domains: ["mrw"]`.
+
+### Documentation
 
 - Add the plugin authoring guide (`docs/plugin-authoring/`): guide, plugin inventory and briefs for the
   email, WordPress+Woo, Odoo and Correos plugins.
 - Add `tests/test_authoring_guide_drift.py` and `CONTRIBUTING.md`: SDK changes must update the guide.
+- Update `docs/capability-families.md` (data format, validator, `shipping@1`), the plugin authoring
+  guide, the capability and manifest references and the Python API reference.
 
 ## 0.9.0
 
