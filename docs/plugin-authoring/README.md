@@ -85,6 +85,8 @@ connection file, so for an MCP plugin change `runtime_types` and add the files b
 | `manifest.version` | semantic version, e.g. `0.1.0` or `0.1.0-beta` |
 | `manifest.runtime_types` | `remote_mcp`, `declarative_api`, `openapi_bridge`, `soap_bridge` |
 | `manifest.default_scope` | `platform`, `store` (default), `persona` |
+| `manifest.accounts` | one process per account and the local state directory, section 3.4 |
+| `manifest.health` | per-account connection health tool, section 3.5 |
 | `manifest.paths` | override component directories; leave the defaults |
 | `manifest.required_secrets`, `manifest.optional_secrets` | secret **names** only |
 | `manifest.remote_endpoints` | absolute http(s) URLs; private/loopback IP literals rejected |
@@ -222,8 +224,9 @@ unless the brief says otherwise**: only your own code can produce previews, fing
 - Non-secret settings arrive as one JSON string in `NUTRIA_PLUGIN_SETTINGS_JSON`
   (schema: `plugin:settings.schema.json`; extension keys `x-nutria-store-scoped`,
   `x-nutria-store-default-key`, see `docs/manifest.md`).
-- Logs go under `NUTRIA_PLUGIN_LOG_DIR`. Local state goes under `plugin:mcp_server/.state/`; hidden
-  paths survive a reinstall with replace.
+- Logs go under `NUTRIA_PLUGIN_LOG_DIR`. Local state goes under `plugin_state_dir(...)`: the Host's
+  `NUTRIA_PLUGIN_STATE_DIR` when it provides one, otherwise the plugin's own default (for example
+  `plugin:mcp_server/.state/`, a hidden path that survives a reinstall with replace). Section 3.4.
 - The subprocess inherits the whole Host environment. Read only your declared names. Do not import Host
   modules.
 - Secret names are global as environment fallbacks: prefix them with the vendor (`ACME_API_KEY`).
@@ -235,6 +238,98 @@ unless the brief says otherwise**: only your own code can produce previews, fing
 The ZIP installs nothing. Imports must resolve in the Host environment (`Host:pyproject.toml` lists
 `httpx`, `lxml`, `pydantic`, `mcp`, `pyyaml`, `requests`, `cryptography` and `nutria-plugin`; it does not
 list `zeep`). A new dependency is a Host change and needs the owner.
+
+### 3.4 Accounts and per-account state
+
+A plugin that can serve several provider accounts (mailboxes, phone numbers, store connections) declares
+it:
+
+```json
+"accounts": {"mode": "multiple"}
+```
+
+`accounts.mode` is `single` (default, today's behaviour) or `multiple`; `accounts` itself is optional, and
+an absent field means `single`. Either mode starts the same runtime: **the Host runs one plugin process
+per account**. The mode only tells the Host that the installation may hold more than one account.
+
+Every process receives these variables (`src/nutria_plugin/runtime.py`):
+
+| Variable | Meaning |
+|---|---|
+| `NUTRIA_ACCOUNT_REF` | the Host account reference; absent when the Host runs the plugin outside its account table |
+| `NUTRIA_ACCOUNT_ENVIRONMENT` | `production` or `sandbox`; absent means `production` |
+| `NUTRIA_PLUGIN_STATE_DIR` | the private directory this process may write to |
+
+Read them with `account_ref()`, `account_environment()` and `plugin_state_dir(default)`, not with
+`os.environ` directly:
+
+- `account_ref()` returns the reference, or `None` when the process is not account-scoped.
+- `account_environment()` returns `production` when unset and raises `ValueError` for any value other than
+  `production` or `sandbox`. Never guess that an unknown environment is production.
+- All local state lives under `plugin_state_dir(...)`: SQLite databases, caches, the idempotency ledger,
+  downloaded media and lock files. Two accounts never share a directory, so never derive state from the
+  installed package, the process working directory or a fixed `plugin:mcp_server/.state/` when the Host
+  provides the variable.
+- `plugin_state_dir()` creates the directory when missing and returns `NUTRIA_PLUGIN_STATE_DIR` whenever it
+  is set to a non-empty value, even if a default was passed.
+- `default=` is only for a single-account plugin run outside a multi-account Host: pass the directory the
+  plugin used before 0.10 (`plugin:mcp_server/.state/`). With no variable and no default the helper raises
+  a runtime error rather than writing somewhere inside the installed package.
+- Secrets still arrive as the names declared in `required_secrets`/`optional_secrets`, one account's values
+  per process. Never write a secret value into the state directory.
+
+### 3.5 Connection health
+
+A plugin whose connection can stop working declares one health tool
+(`src/nutria_plugin/health.py::HealthSpec`):
+
+```json
+"health": {"tool": "check_connection", "interval_seconds": 900}
+```
+
+| Field | Contract |
+|---|---|
+| `health.tool` | exact MCP tool name, the same pattern as a capability tool; it must name one of the manifest's declared capability tools, and that capability must be `effect: read` (the Host calls it on its own schedule, without a turn or an approval) |
+| `health.interval_seconds` | integer from 60 to 86400, default 900; the Host polls no faster |
+
+`health` is optional; without it the Host has no per-account health check (today's behaviour). The tool
+must be read-only, cheap, bounded by its own timeout and free of mutations. It is not a login flow: never
+retry rejected credentials aggressively, because repeated failed logins lock provider accounts.
+
+Return the shared wire object built by `connection_health(...)`:
+
+```json
+{
+  "state": "reauthentication_required",
+  "checked_at": "2026-11-29T10:00:00Z",
+  "detail": "The provider rejected the stored credential.",
+  "human_action": "Sign in again and update the plugin secret.",
+  "facts": {"account": "sales@example.test", "provider_status": 401}
+}
+```
+
+| Field | Contract |
+|---|---|
+| `state` | `ok`, `degraded`, `reauthentication_required`, `unreachable` or `misconfigured` |
+| `checked_at` | timezone-aware datetime, an ISO-8601 string on the wire; the helper sets it to now UTC |
+| `detail` | model-safe text, at most 500 characters. Never put a secret, token, password, full header or unnecessary personal data here: the Host may show it to the model |
+| `human_action` | at most 500 characters: what a person must do, or `null` when nobody has to act |
+| `facts` | flat provider facts, at most 32 keys, each a string, number, boolean or `null`; no nested objects, lists or secrets |
+
+| Situation | `state` |
+|---|---|
+| The connection answers and works | `ok` |
+| It works with a limitation worth showing (rate limit, stale cache, expiring token) | `degraded` |
+| The provider rejects the credentials | `reauthentication_required` |
+| DNS, connection, timeout or endpoint failure | `unreachable` |
+| A required setting or secret is missing | `misconfigured` |
+
+`connection_health(state, detail, *, human_action=None, facts=None)` builds the object with
+`checked_at` set to now UTC. `parse_connection_health(value)` validates an object (a decoded mapping or
+its JSON object text) and raises `ConnectionHealthError` with stable code
+`CONNECTION_HEALTH_MALFORMED`; the message names the invalid fields and never echoes their values.
+Health is a fact, not an authorization: the Host does not block a capability because the last check
+failed.
 
 ## 4. Capabilities
 
@@ -695,6 +790,8 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `check_family_conformance(capability)` | every `implements` entry matches the packaged family data (returns violation codes) |
 | `load_family(root, major)`, `family_verb(verb_ref)`, `FamilyDefinition`, `FamilyVerb` | read the family fields and the `conformance_vectors` your tests run |
 | `ownership_from_event_payload(payload)` | your event payload is understood |
+| `account_ref()`, `account_environment()`, `plugin_state_dir(default)` | the process reads its account and writes only under the Host state directory |
+| `connection_health(...)`, `parse_connection_health(value)` | the health tool returns the shared object and the Host reads it; errors use `ConnectionHealthError.code` |
 
 Required test set (see `MRW:tests/`):
 

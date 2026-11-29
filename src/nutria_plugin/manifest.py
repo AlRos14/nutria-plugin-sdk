@@ -24,6 +24,7 @@ from .capabilities import (
     ResourceType,
     WorldProviderDescriptor,
 )
+from .health import HealthSpec
 
 _SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\."
@@ -292,6 +293,21 @@ class PluginAdminFlow(BaseModel):
         return path
 
 
+AccountMode = Literal["single", "multiple"]
+
+
+class AccountsSpec(BaseModel):
+    """How many provider accounts one plugin installation serves.
+
+    The Host starts one plugin process per account either way; ``multiple`` only tells it that the
+    installation may hold several accounts. ``single`` keeps the behaviour of older manifests.
+    """
+
+    mode: AccountMode = "single"
+
+    model_config = {"extra": "forbid"}
+
+
 class PluginManifest(BaseModel):
     """Manifest stored in plugin.json — the single source of truth for plugin metadata."""
 
@@ -303,6 +319,8 @@ class PluginManifest(BaseModel):
     author: str = Field(..., min_length=1, max_length=128)
     runtime_types: List[PluginRuntimeType] = Field(default_factory=list, min_length=1)
     default_scope: PluginScope = PluginScope.STORE
+    accounts: AccountsSpec | None = None
+    health: HealthSpec | None = None
     paths: PluginPaths = Field(default_factory=PluginPaths)
     required_secrets: List[str] = Field(default_factory=list)
     optional_secrets: List[str] = Field(default_factory=list)
@@ -490,6 +508,20 @@ class PluginManifest(BaseModel):
                     raise ValueError(
                         "reviewable_action_id may only be declared on the action execution capability"
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_health_tool(self) -> "PluginManifest":
+        if self.health is not None:
+            matches = [c for c in self.capabilities if c.tool == self.health.tool]
+            if not matches:
+                raise ValueError(
+                    f"health.tool {self.health.tool!r} must be a declared capability tool"
+                )
+            # The Host calls the health tool on its own schedule, with no turn and no approval:
+            # it must never change anything at the provider.
+            if any(str(getattr(c.effect, "value", c.effect)) != "read" for c in matches):
+                raise ValueError(f"health.tool {self.health.tool!r} must be a read capability")
         return self
 
     @field_validator("remote_endpoints")

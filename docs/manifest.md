@@ -1,7 +1,8 @@
 # plugin.json manifest reference
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
-capability authority, prepared-action provider defaults, and provider topology. SDK 0.10.0 accepts exactly schema
+capability authority, prepared-action provider defaults, provider topology,
+accounts, and connection health. SDK 0.10.0 accepts exactly schema
 `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -18,7 +19,7 @@ capability authority, prepared-action provider defaults, and provider topology. 
 
 Optional fields include `default_scope`, `paths`, `required_secrets`,
 `optional_secrets`, `remote_endpoints`, `tags`, `reviewable_actions`,
-`admin_extensions`, `admin_flows`, `mcp_server_entry`, `homepage`, `license`,
+`admin_extensions`, `admin_flows`, `accounts`, `health`, `mcp_server_entry`, `homepage`, `license`,
 and `signature`. A `compatibility` field is not part of schema 6.0.
 
 ## Capability descriptor
@@ -128,6 +129,7 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | input/output without `data_class`, or legacy `sensitivity` | `data_class` / `sensitivity` |
 | skill frontmatter with `triggers` (or any unknown key) | `triggers` |
 | reviewable action referencing unknown or mis-typed capabilities | existing reviewable errors |
+| `health.tool` without a matching `capability.tool` | `must be a declared capability tool` |
 
 Model-exposed `external_write` capabilities also declare `prepared_action`,
 `idempotency` and `completion`. Reviewable delivery capabilities are instead
@@ -180,6 +182,58 @@ All component paths are relative and cannot contain empty, `.` or `..`
 segments. `settings.schema.json` may use the host extensions
 `x-nutria-store-scoped` and `x-nutria-store-default-key` for values that truly
 vary by store.
+
+## Accounts
+
+`accounts` declares whether one plugin installation may serve several provider
+accounts:
+
+```json
+"accounts": {"mode": "multiple"}
+```
+
+| Field | Contract |
+|---|---|
+| `accounts.mode` | `single` (default) or `multiple`; absent `accounts` means `single` |
+
+The manifest never lists accounts or their secrets. Either mode runs one plugin
+process per account. The Host passes `NUTRIA_ACCOUNT_REF`,
+`NUTRIA_ACCOUNT_ENVIRONMENT` (`production` or `sandbox`) and
+`NUTRIA_PLUGIN_STATE_DIR` to each process. Plugins read them through
+`account_ref()`, `account_environment()` and `plugin_state_dir(default)` in
+`src/nutria_plugin/runtime.py`; all local state belongs under
+`plugin_state_dir`.
+
+## Connection health
+
+`health` declares the read-only tool the Host polls per account:
+
+```json
+"health": {"tool": "check_connection", "interval_seconds": 900}
+```
+
+| Field | Contract |
+|---|---|
+| `health.tool` | exact MCP tool name; must name one of the manifest's declared capability tools |
+| `health.interval_seconds` | integer from 60 to 86400, default 900 |
+
+The tool is read-only, cheap and performs no mutation. It returns a
+`ConnectionHealth` object:
+
+| Field | Contract |
+|---|---|
+| `state` | `ok`, `degraded`, `reauthentication_required`, `unreachable` or `misconfigured` |
+| `checked_at` | timezone-aware datetime, ISO-8601 string on the wire |
+| `detail` | model-safe text, at most 500 characters; never a secret |
+| `human_action` | at most 500 characters, or `null` |
+| `facts` | flat provider facts, at most 32 keys; scalar values only, no secrets |
+
+`connection_health(state, detail, *, human_action=None, facts=None)` builds the
+wire object and `parse_connection_health(value)` validates it. Malformed input
+raises `ConnectionHealthError` with code `CONNECTION_HEALTH_MALFORMED`.
+`reauthentication_required` means the provider rejected the credentials,
+`unreachable` a network failure and `misconfigured` missing settings or
+secrets. Never retry a rejected login aggressively: provider accounts lock out.
 
 ## Secrets and endpoints
 

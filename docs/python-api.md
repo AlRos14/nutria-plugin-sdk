@@ -16,6 +16,10 @@ from nutria_plugin import (
     PluginAdminExtension, PluginAdminExtensionKind,
     PluginAdminExtensionPlacement,
     PluginAdminFlow, PluginAdminFlowKind, PluginAdminFlowPlacement,
+    AccountsSpec, AccountMode, HealthSpec, ConnectionHealth,
+    ConnectionHealthError, ConnectionHealthState, CONNECTION_HEALTH_MALFORMED,
+    account_ref, account_environment, plugin_state_dir,
+    connection_health, parse_connection_health,
     PluginBundleError, load_plugin_bundle, extract_plugin_bundle, validate_zip,
     PackagingError, scaffold_plugin, pack_plugin, validate_plugin_dir,
     SignatureStatus, generate_keypair, sign_manifest, verify_manifest,
@@ -49,6 +53,52 @@ payload = manifest.model_dump(mode="json", exclude_none=True)
 
 Validation is strict: schema version must be `6.0`, top-level extras are
 rejected, and capability/provider/action references are checked together.
+
+## Accounts and per-account state
+
+```python
+from pathlib import Path
+from nutria_plugin import account_ref, account_environment, plugin_state_dir
+
+account = account_ref()                  # str | None
+environment = account_environment()      # "production" or "sandbox"
+state_dir = plugin_state_dir(Path("mcp_server") / ".state")
+```
+
+`plugin_state_dir` creates the directory and always prefers
+`NUTRIA_PLUGIN_STATE_DIR` over the default. It raises `RuntimeError` when
+neither exists, so a plugin never writes inside its installed package by
+accident. `account_environment` defaults to `production` and raises
+`ValueError` for any other value. The `manifest.accounts.mode` field is
+`single` (default) or `multiple`.
+
+## Connection health
+
+```python
+from nutria_plugin import (
+    CONNECTION_HEALTH_MALFORMED,
+    ConnectionHealthError,
+    connection_health,
+    parse_connection_health,
+)
+
+wire = connection_health(
+    "reauthentication_required",
+    "The provider rejected the stored credential.",
+    human_action="Sign in again and update the plugin secret.",
+    facts={"provider_status": 401},
+)
+health = parse_connection_health(wire)
+```
+
+`connection_health` stamps `checked_at` with the current UTC time. The object
+has `state`, `checked_at`, `detail`, `human_action` and flat `facts` (at most 32
+keys); `detail` and `human_action` are limited to 500 characters. Malformed
+input raises `ConnectionHealthError` with code
+`CONNECTION_HEALTH_MALFORMED`; the message names the invalid fields without
+echoing their values. `parse_connection_health` accepts a decoded object or its
+JSON object text. `manifest.health` is `HealthSpec(tool=..., interval_seconds=...)`,
+with a default interval of 900 seconds and bounds of 60–86400.
 
 ## Bundles and packaging
 

@@ -67,7 +67,8 @@ containing `mcp_server/*.py` declares the `remote_mcp` runtime (`src/nutria_plug
 `required_secrets` and `optional_secrets` contain secret names, never values. Do not put credentials in manifests,
 connection files, skills, context documents, fixtures, logs, or tool results. In the Host, declared values are
 provided to the packaged server as environment variables; see `Host:src/personas/plugins/runtime_env.py`. Keep
-operator-editable, non-secret values in `settings.schema.json`.
+operator-editable, non-secret values in `settings.schema.json`. A `ConnectionHealth` report carries no secrets
+either: `detail`, `human_action` and `facts` may reach the model and the admin UI.
 
 ## Remote endpoint validation
 
@@ -84,8 +85,10 @@ lock file, outside the ZIP.
 
 ## Local state and database access
 
-Keep local plugin state under `mcp_server/.state/` or the state directory provided by the Host. Ignore `.state/` in
-Git and never package its contents. Use bound SQL parameters for every user- or model-controlled value:
+Keep local plugin state under `plugin_state_dir(...)`: the Host's `NUTRIA_PLUGIN_STATE_DIR` when it is
+set, otherwise the plugin's own `mcp_server/.state/` default. Do not derive it from the installed package
+or the working directory. Ignore `.state/` in Git and never package its contents. Use bound SQL
+parameters for every user- or model-controlled value:
 
 ```python
 row = conn.execute(

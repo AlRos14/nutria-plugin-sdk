@@ -16,7 +16,12 @@ SDK 0.10 adds a domain tree (closed business roots and provider subdomains, with
 the 0.9 provider ids as deprecated aliases) and capability families: shared
 contracts for a fixed consumer, declared with `capability.implements` and checked
 against packaged family data (`shipping@1` is the first). See
-[docs/capability-families.md](docs/capability-families.md).
+[docs/capability-families.md](docs/capability-families.md). It also adds
+per-account plugins (`accounts.mode`, `account_ref()`, `account_environment()`,
+`plugin_state_dir()`) and a connection health contract (`health`,
+`ConnectionHealth`, `connection_health`, `parse_connection_health`). See
+[docs/plugin-authoring/README.md](docs/plugin-authoring/README.md) sections 3.4
+and 3.5.
 
 ## Building a plugin
 
@@ -135,8 +140,9 @@ materialize. It does not execute the tool and should be used in a bounded,
 fixture-backed or read-only MCP integration test.
 
 The package exports the strict manifest, capability, provider, reviewable-action,
-admin extension/flow, bundle, packaging, and signing models/functions documented
-in [`docs/python-api.md`](docs/python-api.md).
+admin extension/flow, account runtime, connection health, bundle, packaging, and
+signing models/functions documented in
+[`docs/python-api.md`](docs/python-api.md).
 
 ## Bundle and security rules
 

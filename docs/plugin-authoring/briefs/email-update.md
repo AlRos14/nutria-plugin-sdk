@@ -53,6 +53,10 @@ verified.
 
 ## Phase B: several mailboxes and personal accounts
 
+SDK 0.10 supplies the account runtime contract: declare `accounts.mode` as `multiple`, expect one plugin
+process per account, read `account_ref()` and `account_environment()`, and keep every local database under
+`plugin_state_dir()`. It does not decide the access and delivery points below.
+
 | Capability | Effect | Approval | Receipt / basis |
 |---|---|---|---|
 | `email.accounts.read` (list accounts the caller may use; no secrets) | read | no | — |

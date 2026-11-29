@@ -17,6 +17,9 @@ _FAMILY_VERB_REF_PATTERN = (
     r"^[a-z][a-z0-9_]{0,40}(?:\.[a-z][a-z0-9_]{0,40}){2}@[1-9][0-9]*$"
 )
 
+#: Shape of an MCP tool name. The connection health contract uses the same pattern.
+TOOL_NAME_PATTERN = r"^[a-zA-Z][a-zA-Z0-9_-]{0,127}$"
+
 #: Maximum artifact payload size, matching the Host artifact store's per-file limit.
 MAX_ARTIFACT_BYTES = 26_214_400
 
@@ -429,7 +432,7 @@ class CapabilityDescriptor(BaseModel):
     implements: list[str] = Field(default_factory=list)
     effect: CapabilityEffect
     effect_scope: EffectScope
-    tool: str = Field(..., pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,127}$")
+    tool: str = Field(..., pattern=TOOL_NAME_PATTERN)
     connection_id: str | None = Field(
         default=None, pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,127}$"
     )

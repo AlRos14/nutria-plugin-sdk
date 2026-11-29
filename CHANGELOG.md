@@ -3,8 +3,8 @@
 ## 0.10.0 (unreleased)
 
 Additive: every 0.9 manifest keeps validating and declaring a 0.9 provider domain exactly as written.
-This section contains delivery A (domains and families); delivery B adds accounts and connection
-health here.
+This section contains delivery A (domains and families) and delivery B (accounts and connection
+health).
 
 ### Domains in a tree
 
@@ -41,13 +41,44 @@ health here.
 - Add `tests/test_domains_tree.py` and `tests/test_families.py`, including a 0.9 manifest fixture with
   `domains: ["mrw"]`.
 
+### Accounts
+
+- Add optional `accounts: {"mode": "single" | "multiple"}` (`AccountsSpec`, `extra: forbid`); absent
+  means `single`, today's behaviour, and the SDK adds no other validation.
+- Document the Host runtime: one plugin process per account, with `NUTRIA_ACCOUNT_REF`,
+  `NUTRIA_ACCOUNT_ENVIRONMENT` (`production` | `sandbox`) and `NUTRIA_PLUGIN_STATE_DIR`. Export the three
+  names as constants.
+- Add `nutria_plugin.runtime`: `account_ref()`, `account_environment()` (production when unset; any other
+  value raises `ValueError`) and `plugin_state_dir(default)`. The Host state directory always wins, is
+  created when missing, and is used for every local file; without a variable or a default the helper
+  raises instead of writing inside the installed package.
+
+### Connection health
+
+- Add optional `health: {"tool": "<tool>", "interval_seconds": 900}`. The tool pattern matches
+  capability tool names, the interval is bounded to 60–86400 seconds, and the tool must be one of the
+  manifest's declared capability tools.
+- Add `ConnectionHealth` (`extra: forbid`): the five states `ok`, `degraded`,
+  `reauthentication_required`, `unreachable` and `misconfigured`; timezone-aware `checked_at` (ISO string
+  on the wire); `detail` and `human_action` up to 500 characters; and at most 32 flat, scalar `facts`.
+  `detail` is model-safe text and never contains a secret.
+- Add `connection_health(state, detail, *, human_action=None, facts=None)` and
+  `parse_connection_health(value)`. Malformed input raises `ConnectionHealthError` with the stable code
+  `CONNECTION_HEALTH_MALFORMED`; its message names fields without echoing values.
+- Document the health-tool rules: read-only, cheap, no mutation, no aggressive login retries
+  (account lock-outs), `reauthentication_required` for rejected credentials, `unreachable` for network
+  failure and `misconfigured` for missing settings or secrets.
+- Add `tests/test_accounts.py` and `tests/test_health.py`, including the 0.9 fixture without the new
+  fields.
+
 ### Documentation
 
 - Add the plugin authoring guide (`docs/plugin-authoring/`): guide, plugin inventory and briefs for the
   email, WordPress+Woo, Odoo and Correos plugins.
 - Add `tests/test_authoring_guide_drift.py` and `CONTRIBUTING.md`: SDK changes must update the guide.
 - Update `docs/capability-families.md` (data format, validator, `shipping@1`), the plugin authoring
-  guide, the capability and manifest references and the Python API reference.
+  guide (accounts and connection health), the capability and manifest references and the Python API
+  reference.
 
 ## 0.9.0
 

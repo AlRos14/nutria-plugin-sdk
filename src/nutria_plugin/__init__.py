@@ -3,8 +3,15 @@
 Public API
 ----------
 Models:
-    PluginManifest, PluginPaths, PluginScope, PluginRuntimeType, CapabilityDomain,
-    FamilyDefinition, FamilyVerb, FamilyField
+    PluginManifest, PluginPaths, PluginScope, PluginRuntimeType, AccountsSpec,
+    HealthSpec, ConnectionHealth, CapabilityDomain, FamilyDefinition, FamilyVerb,
+    FamilyField
+
+Runtime accounts:
+    account_ref, account_environment, plugin_state_dir
+
+Connection health:
+    connection_health, parse_connection_health
 
 Domains:
     domain_root, canonical_domain, is_valid_domain, normalize_domains
@@ -125,9 +132,38 @@ from .hierarchy import (
     OperationScope,
     apply_attribute_operation,
 )
+from .health import (
+    CONNECTION_HEALTH_MALFORMED,
+    DEFAULT_HEALTH_INTERVAL_SECONDS,
+    MAX_HEALTH_FACTS,
+    MAX_HEALTH_INTERVAL_SECONDS,
+    MAX_HEALTH_TEXT_LENGTH,
+    MIN_HEALTH_INTERVAL_SECONDS,
+    ConnectionHealth,
+    ConnectionHealthError,
+    ConnectionHealthErrorCode,
+    ConnectionHealthState,
+    HealthFact,
+    HealthSpec,
+    connection_health,
+    parse_connection_health,
+)
+from .runtime import (
+    ACCOUNT_ENVIRONMENTS,
+    DEFAULT_ACCOUNT_ENVIRONMENT,
+    NUTRIA_ACCOUNT_ENVIRONMENT,
+    NUTRIA_ACCOUNT_REF,
+    NUTRIA_PLUGIN_STATE_DIR,
+    AccountEnvironment,
+    account_environment,
+    account_ref,
+    plugin_state_dir,
+)
 
 
 from .manifest import (
+    AccountMode,
+    AccountsSpec,
     PluginAdminExtension,
     PluginAdminExtensionKind,
     PluginAdminExtensionPlacement,
@@ -223,6 +259,8 @@ __all__ = [
     "PluginPaths",
     "PluginScope",
     "PluginRuntimeType",
+    "AccountMode",
+    "AccountsSpec",
     "CapabilityDomain",
     "CAPABILITY_DOMAIN_IDS",
     "BUSINESS_DOMAIN_ROOTS",
@@ -268,6 +306,31 @@ __all__ = [
     "ReviewableActionContract",
     "ReviewableActionMode",
     "ReviewableActionField",
+    # Runtime accounts
+    "ACCOUNT_ENVIRONMENTS",
+    "AccountEnvironment",
+    "DEFAULT_ACCOUNT_ENVIRONMENT",
+    "NUTRIA_ACCOUNT_ENVIRONMENT",
+    "NUTRIA_ACCOUNT_REF",
+    "NUTRIA_PLUGIN_STATE_DIR",
+    "account_environment",
+    "account_ref",
+    "plugin_state_dir",
+    # Connection health
+    "CONNECTION_HEALTH_MALFORMED",
+    "ConnectionHealth",
+    "ConnectionHealthError",
+    "ConnectionHealthErrorCode",
+    "ConnectionHealthState",
+    "DEFAULT_HEALTH_INTERVAL_SECONDS",
+    "HealthFact",
+    "HealthSpec",
+    "MAX_HEALTH_FACTS",
+    "MAX_HEALTH_INTERVAL_SECONDS",
+    "MAX_HEALTH_TEXT_LENGTH",
+    "MIN_HEALTH_INTERVAL_SECONDS",
+    "connection_health",
+    "parse_connection_health",
     "AUDIENCE_VOCABULARY",
     "MAX_ARTIFACT_BYTES",
     "ArtifactSpec",

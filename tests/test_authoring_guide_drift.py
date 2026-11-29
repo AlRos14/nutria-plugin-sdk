@@ -30,7 +30,7 @@ from pydantic import BaseModel
 
 import nutria_plugin
 from nutria_plugin import artifacts
-from nutria_plugin import capabilities, cli, hierarchy, manifest, operation_facts, ownership, skills
+from nutria_plugin import capabilities, cli, health, hierarchy, manifest, operation_facts, ownership, skills
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE_DIR = ROOT / "docs" / "plugin-authoring"
@@ -50,6 +50,8 @@ FIELD_PREFIXES: dict[str, type[BaseModel]] = {
     "resource_type": capabilities.ResourceTypeDescriptor,
     "facts": operation_facts.OperationFacts,
     "reviewable_action": manifest.ReviewableActionContract,
+    "accounts": manifest.AccountsSpec,
+    "health": health.HealthSpec,
 }
 
 NESTED_MODELS: tuple[type[BaseModel], ...] = (
@@ -63,6 +65,7 @@ NESTED_MODELS: tuple[type[BaseModel], ...] = (
     capabilities.CompletionDescriptor,
     capabilities.NonCallableReason,
     capabilities.ResourceBinding,
+    health.ConnectionHealth,
     hierarchy.HierarchicalAttributeDescriptor,
     operation_facts.TargetFact,
     skills.SkillFrontmatter,
@@ -89,6 +92,8 @@ ENUMS: tuple[type[Enum], ...] = (
 LITERALS: tuple[Any, ...] = (
     artifacts.ArtifactErrorCode,
     capabilities.CompletionBasis,
+    health.ConnectionHealthState,
+    manifest.AccountMode,
     operation_facts.ProviderOutcome,
     operation_facts.MutationFact,
     operation_facts.VerificationFact,
@@ -101,7 +106,7 @@ LITERALS: tuple[Any, ...] = (
 EXTERNAL_NAMES = frozenset(
     """
     PreparedPreviewContractError SkillConnection ReceiptClassifier ToolError FastMCP TransmEnvio
-    NutriaWC base_url reconcile_only send_message
+    NutriaWC base_url reconcile_only send_message ValueError
     PREPARED_ACTION_ALREADY_CONSUMED PREVIEW_SCHEMA_CHANGED DECLARED_COMPLETION_NOT_PROVEN
     NUTRIA_PLUGIN_SETTINGS_JSON NUTRIA_PLUGIN_LOG_DIR NUTRIA_EVENT_WEBHOOK_SECRET
     ACME_API_KEY SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD

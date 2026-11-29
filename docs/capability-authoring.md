@@ -195,7 +195,24 @@ SDK: a family is data, and shared domain logic belongs to a domain kit outside i
 The first family is `shipping@1`: tracking (with `delivered` and `incident`), create, cancel, the
 label PDF and the optional carrier confirmation step.
 
-## 8. Validation errors
+## 8. Accounts and connection health tools
+
+`manifest.accounts.mode` (`single` default, or `multiple`) tells the Host that an installation may
+hold several provider accounts. It does not change the capability contract: the Host runs one plugin
+process per account, so a capability always acts for the account of its process. Read the account with
+`account_ref()`, its environment with `account_environment()` and write all local state under
+`plugin_state_dir(default)`. Never switch accounts inside a process: the account comes from the runtime,
+not from a model argument.
+
+`manifest.health.tool` names the read-only tool the Host polls per account. It must be one of the
+manifest's declared capability tools, so declare it as an ordinary read capability (model- or
+host-exposed). The tool must be cheap, bounded, mutation-free, and must never retry a rejected login
+aggressively. Return `connection_health(state, detail, human_action=..., facts=...)`: use
+`reauthentication_required` when the provider rejects credentials, `unreachable` on a network failure
+and `misconfigured` when required settings or secrets are missing. `detail` is shown to the model and
+must never contain a secret. `health.interval_seconds` defaults to 900 and is bounded to 60–86400.
+
+## 9. Validation errors
 
 | Error | Fix |
 | --- | --- |
@@ -221,3 +238,4 @@ label PDF and the optional carrier confirmation step.
 | `capability family conformance failed: family_domain_outside_root:<verb>` | Declare the family root or a subdomain of it. |
 | `capability family conformance failed: unknown_family_verb:<verb>` | Check the verb id and major in `src/nutria_plugin/families/`. |
 | `capability family conformance failed: family_completion_basis_mismatch:<verb>` | Match the family completion basis. |
+| `health.tool ... must be a declared capability tool` | Declare a capability with that exact `capability.tool`. |
