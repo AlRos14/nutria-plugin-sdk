@@ -130,6 +130,20 @@ OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN = "OPERATOR_PROFILE_SMOKE_PATH_OUTSID
 OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY = "OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY"
 OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE = "OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE"
 OPERATOR_PROFILE_DUPLICATE_ID = "OPERATOR_PROFILE_DUPLICATE_ID"
+OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT = "OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT"
+OPERATOR_PROFILE_ROOT_PATH_INVALID = "OPERATOR_PROFILE_ROOT_PATH_INVALID"
+OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN = (
+    "OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN"
+)
+OPERATOR_PROFILE_EXTERNAL_LOG_HELPER = "OPERATOR_PROFILE_EXTERNAL_LOG_HELPER"
+OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED = "OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED"
+
+# -------------------------------------------------------------------------------------------------
+# Settings binding codes. ``bind_operator_profile`` never silently falls back to a placeholder.
+# -------------------------------------------------------------------------------------------------
+
+OPERATOR_PROFILE_BINDING_MISSING = "OPERATOR_PROFILE_BINDING_MISSING"
+OPERATOR_PROFILE_BINDING_INVALID = "OPERATOR_PROFILE_BINDING_INVALID"
 
 # -------------------------------------------------------------------------------------------------
 # Runtime path helpers. Profile field validators translate these into OPERATOR_PROFILE_* codes.
@@ -296,6 +310,32 @@ def operator_path_within(domain_root: str, path: str) -> bool:
     return True
 
 
+def operator_declared_path(
+    domain_root: str,
+    domain_path: "OperatorDomainPath | Mapping[str, Any] | str",
+) -> PurePosixPath:
+    """Resolve one *declared* domain path.
+
+    ``OperatorDomainPath(root=True)`` means the domain root itself and resolves to ``domain_root``;
+    every other declaration is an ordinary path bounded by :func:`operator_absolute_path`. Runtime
+    values supplied by an agent must never use this helper: they are always plain paths.
+    """
+
+    if isinstance(domain_path, str):
+        return operator_absolute_path(domain_root, domain_path)
+    if isinstance(domain_path, Mapping):
+        root = bool(domain_path.get("root"))
+        path = str(domain_path.get("path") or "")
+    else:
+        root = bool(getattr(domain_path, "root", False))
+        path = str(getattr(domain_path, "path", ""))
+    if root:
+        if path != "/":
+            raise OperatorPathError(OPERATOR_PATH_MALFORMED, path)
+        return PurePosixPath(_normalize_domain_root(domain_root))
+    return operator_absolute_path(domain_root, path)
+
+
 class OperatorTransport(str, Enum):
     """How the plugin reaches the server. The Host never branches on this value."""
 
@@ -341,6 +381,24 @@ class OperatorSmokeCheckKind(str, Enum):
     URL_STATUS = "url_status"
     LOG_NO_NEW_PATTERN = "log_no_new_pattern"
     SERVICE_ACTIVE = "service_active"
+    EXTERNAL_LOG_TAIL = "external_log_tail"
+
+
+class OperatorSettingsSlot(str, Enum):
+    """The closed store-value slots a manifest profile may declare.
+
+    A slot is a promise that the installed profile is a template for one owner-edited value.
+    ``bind_operator_profile`` fills it from the plugin settings; the unbound value only has to be a
+    valid shape so the manifest can be validated before it is installed.
+    """
+
+    DOMAIN_ROOT = "domain_root"
+    OWNER = "owner"
+    GROUP = "group"
+    SITE_URLS = "site_urls"
+    SERVICE = "service"
+    EXTERNAL_LOG = "external_log"
+
 
 
 class OperatorPlaceholderType(str, Enum):
@@ -362,6 +420,10 @@ class OperatorDomainPath(BaseModel):
     operations: list[OperatorPathOperation] = Field(..., min_length=1)
     #: The onboarding script applies the sticky bit so ``-rw`` may delete only its own files.
     sticky: bool = False
+    #: ``path`` is the literal ``/`` marker and means ``domain_root`` itself, not the filesystem
+    #: root. It exists so a settings-bound profile can declare "the whole configured domain"
+    #: without a traversal token such as ``.``.
+    root: bool = False
 
     model_config = {"extra": "forbid"}
 
@@ -372,6 +434,10 @@ class OperatorDomainPath(BaseModel):
 
     @model_validator(mode="after")
     def _validate_operations(self) -> "OperatorDomainPath":
+        if self.root and self.path != "/":
+            raise ValueError(f"{OPERATOR_PROFILE_ROOT_PATH_INVALID}:{self.path}")
+        if not self.root and self.path == "/":
+            raise ValueError(f"{OPERATOR_PROFILE_ROOT_PATH_INVALID}:{self.path}")
         values = [_enum_value(item) for item in self.operations]
         if len(values) != len(set(values)):
             raise ValueError(
@@ -725,12 +791,48 @@ class OperatorServiceActiveCheck(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class OperatorExternalLogTailCheck(BaseModel):
+    """A log outside the domain, read only through one fixed, argument-free helper.
+
+    The helper is a declared command with no placeholders. It hard-codes the exact file and the
+    fixed tail window at onboarding time; the plugin cannot ask it for another file or an offset.
+    Baseline comparison happens in the plugin from the helper's size and tail.
+    """
+
+    id: str = Field(..., pattern=_SMOKE_ID)
+    kind: Literal["external_log_tail"]
+    path: str
+    pattern: str
+    helper_command: str = Field(..., pattern=_COMMAND_ID)
+    window_bytes: int = Field(default=1_048_576, ge=1_024, le=16_777_216)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("path")
+    @classmethod
+    def _validate_path(cls, value: str) -> str:
+        absolute, parts = _path_parts(value)
+        if not absolute or not parts:
+            raise ValueError(f"{OPERATOR_PROFILE_PATH_MALFORMED}:{value}")
+        return _join_path(True, parts)
+
+    @field_validator("pattern")
+    @classmethod
+    def _validate_pattern(cls, value: str) -> str:
+        if not value.strip() or len(value) > 500:
+            raise ValueError("smoke check pattern must contain from 1 to 500 characters")
+        if any(character in _CONTROL_CHARACTERS for character in value):
+            raise ValueError("smoke check pattern must not contain control characters")
+        return value
+
+
 #: Typed smoke checks, discriminated by ``kind``.
 OperatorSmokeCheck = Annotated[
     Union[
         OperatorUrlStatusCheck,
         OperatorLogNoNewPatternCheck,
         OperatorServiceActiveCheck,
+        OperatorExternalLogTailCheck,
     ],
     Field(discriminator="kind"),
 ]
@@ -750,6 +852,9 @@ class OperatorProfile(BaseModel):
     transports: list[OperatorTransport] = Field(..., min_length=1)
     #: Absolute POSIX path that bounds every declared path and runtime path value.
     domain_root: str
+    #: Store values the installed profile declares as owner-edited settings. The declared values
+    #: above/below remain shape templates; ``bind_operator_profile`` fills them from settings.
+    settings_slots: list[OperatorSettingsSlot] = Field(default_factory=list)
     domain_paths: list[OperatorDomainPath] = Field(..., min_length=1)
     #: Caches and temporaries where ``-rw`` may delete freely; each must be inside a domain path.
     disposable_paths: list[str] = Field(default_factory=list)
@@ -795,6 +900,14 @@ class OperatorProfile(BaseModel):
             f"{OPERATOR_PROFILE_DUPLICATE_TRANSPORT}:{item}" for item in duplicates
         )
 
+        settings_slots = [_enum_value(item) for item in self.settings_slots]
+        duplicates = sorted(
+            {item for item in settings_slots if settings_slots.count(item) > 1}
+        )
+        violations.extend(
+            f"{OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT}:{item}" for item in duplicates
+        )
+
         path_names = [item.path for item in self.domain_paths]
         duplicates = sorted({item for item in path_names if path_names.count(item) > 1})
         violations.extend(f"{OPERATOR_PROFILE_DUPLICATE_PATH}:{item}" for item in duplicates)
@@ -822,7 +935,7 @@ class OperatorProfile(BaseModel):
         absolute_paths: dict[str, PurePosixPath] = {}
         for item in self.domain_paths:
             try:
-                absolute_paths[item.path] = operator_absolute_path(self.domain_root, item.path)
+                absolute_paths[item.path] = operator_declared_path(self.domain_root, item)
             except OperatorPathError as exc:
                 code = _PROFILE_PATH_CODES.get(exc.code, OPERATOR_PROFILE_PATH_MALFORMED)
                 violations.append(f"{code}:{exc.path}")
@@ -899,6 +1012,33 @@ class OperatorProfile(BaseModel):
                     violations.append(
                         f"{OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN}:{exc.path}"
                     )
+            elif isinstance(check, OperatorExternalLogTailCheck):
+                if operator_path_within(self.domain_root, check.path):
+                    violations.append(
+                        f"{OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN}:{check.path}"
+                    )
+                helper = next(
+                    (item for item in self.commands if item.id == check.helper_command),
+                    None,
+                )
+                if (
+                    helper is None
+                    or helper.placeholders
+                    or str(helper.mode.value) != OperatorUserMode.RO.value
+                ):
+                    violations.append(
+                        f"{OPERATOR_PROFILE_EXTERNAL_LOG_HELPER}:{check.helper_command}"
+                    )
+
+        declared_slots = {str(item) for item in settings_slots}
+        if "site_urls" in declared_slots and not any(
+            isinstance(item, OperatorUrlStatusCheck) for item in self.smoke_checks
+        ):
+            violations.append(f"{OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED}:site_urls")
+        if "service" in declared_slots and not any(
+            isinstance(item, OperatorServiceActiveCheck) for item in self.smoke_checks
+        ):
+            violations.append(f"{OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED}:service")
 
         if not self.commands and any(
             OperatorPathOperation.EXEC in item.operations for item in self.domain_paths
@@ -917,9 +1057,19 @@ class OperatorProfile(BaseModel):
     def fingerprint(self) -> str:
         """Stable SHA-256 of the declared profile, used by the Host's grant comparison."""
 
-        payload = self.model_dump(mode="json", exclude_none=True)
+        payload = _canonical_profile_payload(self)
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
+
+    def structural_fingerprint(self) -> str:
+        """SHA-256 of the structure, with every declared settings slot replaced by a marker."""
+
+        return structural_fingerprint(self)
+
+    def bound_fingerprint(self) -> str:
+        """SHA-256 of the profile including the store values bound into it."""
+
+        return bound_fingerprint(self)
 
 
 def _capability_map(
@@ -1035,6 +1185,308 @@ def assert_operator_profiles(
     violations = check_operator_profiles(profiles, capabilities=capabilities)
     if violations:
         raise OperatorProfileError(violations)
+
+
+# -------------------------------------------------------------------------------------------------
+# Settings slots, binding and the two fingerprints.
+# -------------------------------------------------------------------------------------------------
+
+_SETTINGS_MARKER = "__nutria_settings__"
+
+
+class OperatorProfileBindingError(ValueError):
+    """A settings mapping cannot be bound to a profile. ``violations`` are stable codes."""
+
+    def __init__(self, violations: Sequence[str]) -> None:
+        self.violations = tuple(dict.fromkeys(str(item) for item in violations))
+        super().__init__(
+            "operator profile binding failed: "
+            + ("; ".join(self.violations) or OPERATOR_PROFILE_BINDING_INVALID)
+        )
+
+
+def _binding_error(slot: str, *, missing: bool = False) -> OperatorProfileBindingError:
+    code = OPERATOR_PROFILE_BINDING_MISSING if missing else OPERATOR_PROFILE_BINDING_INVALID
+    return OperatorProfileBindingError([f"{code}:{slot}"])
+
+
+def _settings_text(settings: Mapping[str, Any], slot: str) -> str:
+    if slot not in settings:
+        raise _binding_error(slot, missing=True)
+    value = settings.get(slot)
+    if not isinstance(value, str):
+        raise _binding_error(slot)
+    text = value.strip()
+    if not text:
+        raise _binding_error(slot)
+    return text
+
+
+def _settings_domain_root(settings: Mapping[str, Any]) -> str:
+    slot = OperatorSettingsSlot.DOMAIN_ROOT.value
+    try:
+        return _normalize_domain_root(_settings_text(settings, slot))
+    except OperatorPathError as exc:
+        raise _binding_error(slot) from exc
+
+
+def _settings_unix_name(settings: Mapping[str, Any], slot: str) -> str:
+    text = _settings_text(settings, slot)
+    if not re.fullmatch(_UNIX_NAME, text):
+        raise _binding_error(slot)
+    return text
+
+
+def _validate_settings_url(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text or len(text) > 2_048 or any(ch in _CONTROL_CHARACTERS for ch in text):
+        raise ValueError("url")
+    parsed = urlparse(text)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("url")
+    if parsed.username or parsed.password:
+        raise ValueError("url")
+    return text
+
+
+def _settings_site_urls(settings: Mapping[str, Any]) -> list[str]:
+    slot = OperatorSettingsSlot.SITE_URLS.value
+    if slot not in settings:
+        raise _binding_error(slot, missing=True)
+    value = settings.get(slot)
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise _binding_error(slot)
+    if not 1 <= len(value) <= 20:
+        raise _binding_error(slot)
+    urls: list[str] = []
+    try:
+        for item in value:
+            url = _validate_settings_url(item)
+            if url in urls:
+                raise ValueError("duplicate")
+            urls.append(url)
+    except ValueError as exc:
+        raise _binding_error(slot) from exc
+    return urls
+
+
+def _settings_service(settings: Mapping[str, Any]) -> str:
+    slot = OperatorSettingsSlot.SERVICE.value
+    text = _settings_text(settings, slot)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}", text):
+        raise _binding_error(slot)
+    return text
+
+
+def _settings_external_log(settings: Mapping[str, Any]) -> str | None:
+    slot = OperatorSettingsSlot.EXTERNAL_LOG.value
+    if slot not in settings:
+        raise _binding_error(slot, missing=True)
+    value = settings.get(slot)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _binding_error(slot)
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        absolute, parts = _path_parts(text)
+        if not absolute or not parts:
+            raise OperatorPathError(OPERATOR_PATH_MALFORMED, text)
+        return _join_path(True, parts)
+    except OperatorPathError as exc:
+        raise _binding_error(slot) from exc
+
+
+def _url_check_id(url: str, index: int, seen: set[str]) -> str:
+    """Stable, readable smoke-check id for one configured origin URL."""
+
+    slug = re.sub(r"[^a-z0-9]+", "-", urlparse(url).path.casefold()).strip("-") or "home"
+    if not slug[0].isalpha():
+        slug = f"url-{slug}"
+    base = f"{slug[:52].strip('-')}-status"
+    candidate = base
+    suffix = 2
+    while candidate in seen:
+        candidate = f"{base[:55].rstrip('-')}-{suffix}"
+        suffix += 1
+    seen.add(candidate)
+    return candidate
+
+
+def bind_operator_profile(
+    profile: OperatorProfile | Mapping[str, Any],
+    settings: Mapping[str, Any],
+) -> OperatorProfile:
+    """Bind one declared settings-slotted profile to the owner's store values.
+
+    The manifest stays a shape template; this is the single SDK boundary that turns it into a
+    runtime profile. ``settings`` carries the declared slot names:
+
+    ``domain_root`` (absolute path), ``owner``/``group`` (UNIX names), ``site_urls`` (1-20 absolute
+    http(s) URLs), ``service`` (systemd unit) and ``external_log`` (absolute file outside the domain,
+    or ``None`` to disable the external-log check).
+
+    Every bound result is validated by :class:`OperatorProfile`; no caller may bypass a validator.
+    A missing or malformed slot raises :class:`OperatorProfileBindingError` with stable codes.
+    """
+
+    if isinstance(profile, OperatorProfile):
+        model = profile
+    else:
+        try:
+            model = OperatorProfile.model_validate(profile)
+        except ValidationError as exc:
+            raise OperatorProfileBindingError(
+                _extract_codes(exc, _VIOLATION_RE, OPERATOR_PROFILE_MALFORMED)
+            ) from exc
+
+    slots = {_enum_value(item) for item in model.settings_slots}
+    if not slots:
+        return OperatorProfile.model_validate(model.model_dump(mode="json"))
+
+    if not isinstance(settings, Mapping):
+        raise OperatorProfileBindingError([OPERATOR_PROFILE_BINDING_INVALID])
+
+    data = model.model_dump(mode="json")
+    if OperatorSettingsSlot.DOMAIN_ROOT.value in slots:
+        data["domain_root"] = _settings_domain_root(settings)
+    if OperatorSettingsSlot.OWNER.value in slots:
+        data.setdefault("onboarding", {})["owner"] = _settings_unix_name(
+            settings, OperatorSettingsSlot.OWNER.value
+        )
+    if OperatorSettingsSlot.GROUP.value in slots:
+        data.setdefault("onboarding", {})["group"] = _settings_unix_name(
+            settings, OperatorSettingsSlot.GROUP.value
+        )
+
+    checks: list[dict[str, Any]] = list(data.get("smoke_checks") or ())
+    if OperatorSettingsSlot.SITE_URLS.value in slots:
+        templates = [item for item in checks if item.get("kind") == "url_status"]
+        if len(templates) != 1:
+            raise _binding_error(OperatorSettingsSlot.SITE_URLS.value)
+        template = templates[0]
+        generated_checks: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for index, url in enumerate(_settings_site_urls(settings)):
+            generated = dict(template)
+            generated["id"] = _url_check_id(url, index, seen)
+            generated["url"] = url
+            generated_checks.append(generated)
+        bound_checks: list[dict[str, Any]] = []
+        for item in checks:
+            if item.get("kind") == "url_status":
+                if item is template:
+                    bound_checks.extend(generated_checks)
+                continue
+            bound_checks.append(item)
+        checks = bound_checks
+
+    if OperatorSettingsSlot.SERVICE.value in slots:
+        service = _settings_service(settings)
+        for item in checks:
+            if item.get("kind") == "service_active":
+                item["service"] = service
+
+    if OperatorSettingsSlot.EXTERNAL_LOG.value in slots:
+        external_log = _settings_external_log(settings)
+        if external_log is None:
+            checks = [
+                item for item in checks if item.get("kind") != "external_log_tail"
+            ]
+        else:
+            for item in checks:
+                if item.get("kind") == "external_log_tail":
+                    item["path"] = external_log
+
+    data["smoke_checks"] = checks
+    try:
+        return OperatorProfile.model_validate(data)
+    except ValidationError as exc:
+        raise OperatorProfileBindingError(
+            _extract_codes(exc, _VIOLATION_RE, OPERATOR_PROFILE_BINDING_INVALID)
+        ) from exc
+
+
+def _canonical_profile_payload(profile: OperatorProfile) -> dict[str, Any]:
+    """Profile dump that keeps 0.12.0 fingerprints for profiles without the new defaults."""
+
+    data = profile.model_dump(mode="json", exclude_none=True)
+    if not data.get("settings_slots"):
+        data.pop("settings_slots", None)
+    for item in data.get("domain_paths") or ():
+        if item.get("root") is False:
+            item.pop("root", None)
+    return data
+
+
+def _structural_payload(profile: OperatorProfile) -> dict[str, Any]:
+    data = _canonical_profile_payload(profile)
+    slots = {_enum_value(item) for item in profile.settings_slots}
+    if not slots:
+        return data
+    if OperatorSettingsSlot.DOMAIN_ROOT.value in slots:
+        data["domain_root"] = f"/{_SETTINGS_MARKER}/domain_root"
+    onboarding = data.get("onboarding") or {}
+    if OperatorSettingsSlot.OWNER.value in slots:
+        onboarding["owner"] = f"{_SETTINGS_MARKER}_owner"
+    if OperatorSettingsSlot.GROUP.value in slots:
+        onboarding["group"] = f"{_SETTINGS_MARKER}_group"
+    data["onboarding"] = onboarding
+
+    checks: list[dict[str, Any]] = list(data.get("smoke_checks") or ())
+    if OperatorSettingsSlot.SITE_URLS.value in slots:
+        templates = [item for item in checks if item.get("kind") == "url_status"]
+        checks = [item for item in checks if item.get("kind") != "url_status"]
+        if templates:
+            codes = sorted({int(code) for code in templates[0].get("expected_codes") or ()})
+            checks.append(
+                {
+                    "kind": "url_status",
+                    "settings_slot": "site_urls",
+                    "expected_codes": codes,
+                }
+            )
+    if OperatorSettingsSlot.SERVICE.value in slots:
+        for item in checks:
+            if item.get("kind") == "service_active":
+                item["service"] = f"{_SETTINGS_MARKER}_service"
+    if OperatorSettingsSlot.EXTERNAL_LOG.value in slots:
+        for item in checks:
+            if item.get("kind") == "external_log_tail":
+                item["path"] = f"/{_SETTINGS_MARKER}/external_log"
+    data["smoke_checks"] = checks
+    return data
+
+
+def structural_fingerprint(profile: OperatorProfile | Mapping[str, Any]) -> str:
+    """SHA-256 of the profile structure, independent of the owner's settings values.
+
+    A settings slot is replaced by a stable marker (and the configured URL count collapses to one
+    marker with the same expected codes), so editing a store value never makes an approved grant
+    look like a different profile. Any structural change still produces a new fingerprint.
+    """
+
+    model = (
+        profile
+        if isinstance(profile, OperatorProfile)
+        else OperatorProfile.model_validate(profile)
+    )
+    payload = _structural_payload(model)
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def bound_fingerprint(profile: OperatorProfile | Mapping[str, Any]) -> str:
+    """SHA-256 of the profile including every bound store value."""
+
+    model = (
+        profile
+        if isinstance(profile, OperatorProfile)
+        else OperatorProfile.model_validate(profile)
+    )
+    return model.fingerprint()
 
 
 # -------------------------------------------------------------------------------------------------
@@ -1604,6 +2056,91 @@ OPERATOR_PROFILE_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
         ),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
         "violations": ["OPERATOR_PROFILE_DUPLICATE_SMOKE_CHECK_ID:home-status"],
+    },
+    {
+        "name": "root_domain_path_means_the_configured_root",
+        "profile": _operator_profile_payload(
+            domain_paths=[
+                {
+                    "path": "/",
+                    "root": True,
+                    "operations": ["read", "create", "edit", "delete", "exec"],
+                    "sticky": True,
+                }
+            ],
+            disposable_paths=[".cache"],
+            git={"baseline": "HEAD", "excludes": [".nutria", ".cache"]},
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": [],
+    },
+    {
+        "name": "root_marker_requires_the_explicit_flag",
+        "profile": _operator_profile_payload(
+            domain_paths=[{"path": "/", "operations": ["read"]}],
+            disposable_paths=[],
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_ROOT_PATH_INVALID:/"],
+    },
+    {
+        "name": "external_log_check_must_be_outside_the_domain",
+        "profile": _operator_profile_payload(
+            commands=[
+                *_operator_profile_payload()["commands"],
+                {
+                    "id": "log-helper",
+                    "argv": ["/usr/local/lib/nutria-operator/log-helper"],
+                    "mode": "ro",
+                    "completion_basis": "provider_outcome",
+                },
+            ],
+            smoke_checks=[
+                {
+                    "id": "php-fatal",
+                    "kind": "external_log_tail",
+                    "path": "/var/www/nutrivip/wp-content/debug.log",
+                    "pattern": "PHP Fatal error",
+                    "helper_command": "log-helper",
+                }
+            ],
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": [
+            "OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN:"
+            "/var/www/nutrivip/wp-content/debug.log"
+        ],
+    },
+    {
+        "name": "external_log_check_requires_a_fixed_helper_command",
+        "profile": _operator_profile_payload(
+            smoke_checks=[
+                {
+                    "id": "php-fatal",
+                    "kind": "external_log_tail",
+                    "path": "/var/log/php-fpm.log",
+                    "pattern": "PHP Fatal error",
+                    "helper_command": "missing-helper",
+                }
+            ],
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_EXTERNAL_LOG_HELPER:missing-helper"],
+    },
+    {
+        "name": "declared_settings_slots_must_be_used",
+        "profile": _operator_profile_payload(
+            settings_slots=["site_urls"],
+            smoke_checks=[
+                {
+                    "id": "php-fpm",
+                    "kind": "service_active",
+                    "service": "php8.2-fpm",
+                }
+            ],
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED:site_urls"],
     },
 )
 

@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, and level-2 operator profiles. SDK 0.12.0 accepts
+accounts, connection health, and level-2 operator profiles. SDK 0.12.1 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -201,7 +201,10 @@ store grant can approve: paths with a closed operation vocabulary (`read`, `crea
 `delete`, `exec`), disposable paths, onboarding owner/group and sticky rules, exact `argv` commands
 with typed placeholders, smoke checks for automatic rollback, the git baseline and excludes, the
 claims directory, and the role map from `open`/`read`/`write`/`delete`/`exec`/`close`/`rollback`/
-`reconcile`/`status` to capabilities that must exist in the same manifest.
+`reconcile`/`status` to capabilities that must exist in the same manifest. A settings-bound profile
+may declare `settings_slots` (`domain_root`, `owner`, `group`, `site_urls`, `service`,
+`external_log`) and is filled by `bind_operator_profile`; `{"path": "/", "root": true}` declares the
+domain root itself, and `external_log_tail` reads one exact external log through a fixed helper.
 
 ```json
 "operator_profiles": [{
@@ -243,9 +246,10 @@ are rejected. `claims_dir` must be inside the domain, must not overlap a disposa
 be covered by a git exclude. A role capability offered to `public_customer` is rejected: level 2 is
 internal-only.
 
-`OperatorProfile.fingerprint()` is the stable hash the Host stores in a grant. See
-[operator-profiles.md](operator-profiles.md) for the complete contract, session facts and the
-conformance vectors.
+`OperatorProfile.fingerprint()` is the stable hash the Host stores in a grant.
+`structural_fingerprint()` ignores declared settings values; `bound_fingerprint()` includes the
+bound values. See [operator-profiles.md](operator-profiles.md) for the complete contract, settings
+binding, session facts and the conformance vectors.
 
 ## Paths and settings
 

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.12.1 (unreleased)
+
+Additive: every 0.12.0 manifest and profile validates unchanged. This is the SDK row 4.2 follow-up
+for settings-bound operator profiles.
+
+### Settings slots and binding
+
+- Add optional `operator_profiles[].settings_slots` with the closed slots `domain_root`, `owner`,
+  `group`, `site_urls`, `service` and `external_log`.
+- Add `bind_operator_profile(profile, settings)`: the one SDK boundary that fills declared slots and
+  re-validates the result. Missing or malformed values raise `OperatorProfileBindingError` with
+  stable `OPERATOR_PROFILE_BINDING_MISSING` / `OPERATOR_PROFILE_BINDING_INVALID` codes. No caller
+  needs `model_construct` or a validator bypass.
+- `site_urls` expands the one declared `url_status` template into stable per-URL check ids;
+  `service` fills every `service_active`; `external_log` fills the new external-log check, or
+  removes it when the setting is absent (an internal log can still use `log_no_new_pattern`).
+- Add the explicit root domain path marker `OperatorDomainPath(path="/", root=True)` and
+  `operator_declared_path(domain_root, domain_path)`. Runtime agent values still use
+  `operator_absolute_path`; `"/"` is not a runtime alias for the domain root.
+- Add `OperatorExternalLogTailCheck` (`external_log_tail`): an exact absolute file outside the
+  domain, a pattern and a fixed argument-free `helper_command`. The helper command must exist, be
+  `ro` and declare no placeholders.
+- Add `structural_fingerprint(profile)` / `OperatorProfile.structural_fingerprint()` and
+  `bound_fingerprint(profile)` / `OperatorProfile.bound_fingerprint()`. The structural hash
+  replaces declared settings values with stable markers; the bound hash includes every bound value.
+  `fingerprint()` remains the plain canonical profile hash.
+- Add conformance vectors for the root marker, the external-log check and an unused settings slot;
+  add binding/fingerprint tests.
+
+### Documentation
+
+- Update `docs/operator-profiles.md`, `docs/manifest.md`, `docs/python-api.md` and the plugin
+  authoring guide for settings slots, the root marker, `external_log_tail` and the two fingerprints.
+- Bump the package to `0.12.1`; no manifest schema change.
+
 ## 0.12.0 (unreleased)
 
 Additive: every 0.11 manifest and test keeps working unchanged; schema `6.0` is unchanged. This is

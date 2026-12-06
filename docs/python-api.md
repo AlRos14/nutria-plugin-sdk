@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.12.0 exposes the strict schema 6.0 API.
+SDK 0.12.1 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -110,7 +110,8 @@ from nutria_plugin import (
     OPERATOR_FILE_CLAIMED, OPERATOR_ERROR_CODES,
     OperatorProfile, OperatorCommandError,
     check_operator_profiles, render_operator_argv,
-    operator_absolute_path, operator_path_within,
+    operator_absolute_path, operator_declared_path, operator_path_within,
+    bind_operator_profile, structural_fingerprint, bound_fingerprint,
     SessionFacts, check_session_facts, parse_session_facts, extract_session_facts,
     OPERATOR_PROFILE_CONFORMANCE_VECTORS, OPERATOR_PATH_CONFORMANCE_VECTORS,
     SESSION_FACTS_CONFORMANCE_VECTORS,
@@ -123,8 +124,11 @@ violations = check_operator_profiles(
 )  # [] when every profile conforms
 
 profile = manifest.operator_profiles[0]
-fingerprint = profile.fingerprint()          # stored in the Host grant
+fingerprint = structural_fingerprint(profile)  # stored in the Host grant
+bound = bind_operator_profile(profile, settings_mapping)  # fills declared slots, re-validates
+effective = bound_fingerprint(bound)
 absolute = operator_absolute_path(profile.domain_root, "wp-content/themes/child")
+declared = operator_declared_path(profile.domain_root, profile.domain_paths[0])
 
 argv = render_operator_argv(
     profile.commands[0],

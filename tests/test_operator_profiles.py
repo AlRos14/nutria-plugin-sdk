@@ -27,22 +27,33 @@ from nutria_plugin import (
     OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN,
     OPERATOR_PROFILE_DISPOSABLE_OVERLAPS_CLAIMS,
     OPERATOR_PROFILE_DUPLICATE_ID,
+    OPERATOR_PROFILE_BINDING_INVALID,
+    OPERATOR_PROFILE_BINDING_MISSING,
+    OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN,
     OPERATOR_PROFILE_GIT_EXCLUDE_OUTSIDE_DOMAIN,
+    OPERATOR_PROFILE_ROOT_PATH_INVALID,
     OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE,
     OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY,
     OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN,
     OPERATOR_ROLLBACK_CONFLICT,
     OperatorCommand,
     OperatorCommandError,
+    OperatorDomainPath,
+    OperatorExternalLogTailCheck,
     OperatorPathError,
+    OperatorProfileBindingError,
     OperatorProfileError,
     PluginManifest,
     assert_operator_profiles,
+    bind_operator_profile,
+    bound_fingerprint,
     check_operator_profile,
     check_operator_profiles,
     operator_absolute_path,
+    operator_declared_path,
     operator_path_within,
     render_operator_argv,
+    structural_fingerprint,
 )
 from nutria_plugin.operator import (
     _OPERATOR_VECTOR_CAPABILITIES,
@@ -390,3 +401,168 @@ def test_duplicate_profile_ids_are_found_without_a_manifest() -> None:
     assert check_operator_profiles([profile, profile]) == [
         f"{OPERATOR_PROFILE_DUPLICATE_ID}:{profile['id']}"
     ]
+
+
+def _slotted_payload() -> dict:
+    payload = _operator_profile_payload()
+    payload["settings_slots"] = [
+        "domain_root",
+        "owner",
+        "group",
+        "site_urls",
+        "service",
+        "external_log",
+    ]
+    payload["domain_paths"] = [
+        {
+            "path": "/",
+            "root": True,
+            "operations": ["read", "create", "edit", "delete", "exec"],
+            "sticky": True,
+        }
+    ]
+    payload["disposable_paths"] = [".cache"]
+    payload["git"] = {"baseline": "HEAD", "excludes": [".nutria", ".cache"]}
+    payload["commands"] = [
+        *payload["commands"],
+        {
+            "id": "log-helper",
+            "argv": ["/usr/local/lib/nutria-operator/log-helper"],
+            "mode": "ro",
+            "completion_basis": "provider_outcome",
+        },
+    ]
+    payload["smoke_checks"] = [
+        {
+            "id": "home-status",
+            "kind": "url_status",
+            "url": "https://example.invalid/",
+            "expected_codes": [200, 301, 302],
+        },
+        {
+            "id": "php-fatal",
+            "kind": "external_log_tail",
+            "path": "/var/log/example-php.log",
+            "pattern": "PHP Fatal error",
+            "helper_command": "log-helper",
+        },
+        {
+            "id": "php-fpm",
+            "kind": "service_active",
+            "service": "php-fpm",
+        },
+    ]
+    return payload
+
+
+def _settings(domain_root: str = "/var/www/wordpress/wp-content/themes/qoe-nutrivip") -> dict:
+    return {
+        "domain_root": domain_root,
+        "owner": "www-data",
+        "group": "www-data",
+        "site_urls": ["https://nutrivip.es/", "https://nutrivip.es/tienda/"],
+        "service": "php8.5-fpm",
+        "external_log": "/var/log/php8.5-fpm.log",
+    }
+
+
+def test_settings_slots_bind_every_store_value() -> None:
+    bound = bind_operator_profile(_slotted_payload(), _settings())
+
+    assert check_operator_profile(bound) == []
+    assert bound.domain_root == "/var/www/wordpress/wp-content/themes/qoe-nutrivip"
+    assert bound.onboarding.owner == "www-data"
+    assert bound.onboarding.group == "www-data"
+    assert [item.url for item in bound.smoke_checks if item.kind == "url_status"] == [
+        "https://nutrivip.es/",
+        "https://nutrivip.es/tienda/",
+    ]
+    assert [item.id for item in bound.smoke_checks if item.kind == "url_status"] == [
+        "home-status",
+        "tienda-status",
+    ]
+    service = next(item for item in bound.smoke_checks if item.kind == "service_active")
+    assert service.service == "php8.5-fpm"
+    external = next(
+        item for item in bound.smoke_checks if item.kind == "external_log_tail"
+    )
+    assert isinstance(external, OperatorExternalLogTailCheck)
+    assert external.path == "/var/log/php8.5-fpm.log"
+
+
+def test_structural_fingerprint_ignores_settings_and_bound_fingerprint_tracks_them() -> None:
+    profile = bind_operator_profile(_slotted_payload(), _settings())
+    other = bind_operator_profile(
+        _slotted_payload(),
+        {
+            **_settings("/var/www/another/wp-content/themes/other"),
+            "owner": "deploy",
+            "group": "deploy",
+            "site_urls": ["https://example.org/"],
+            "service": "php8.4-fpm",
+            "external_log": "/var/log/other-php.log",
+        },
+    )
+
+    assert structural_fingerprint(profile) == structural_fingerprint(other)
+    assert profile.structural_fingerprint() == other.structural_fingerprint()
+    assert bound_fingerprint(profile) != bound_fingerprint(other)
+    assert profile.bound_fingerprint() == bound_fingerprint(profile)
+    assert profile.fingerprint() == bound_fingerprint(profile)
+
+    changed = _slotted_payload()
+    changed["commands"][0]["argv"].append("--short")
+    assert structural_fingerprint(
+        bind_operator_profile(changed, _settings())
+    ) != structural_fingerprint(profile)
+
+
+def test_a_profile_without_settings_keeps_the_plain_fingerprint() -> None:
+    profile = PluginManifest.from_file(FIXTURE).operator_profiles[0]
+
+    assert structural_fingerprint(profile) == profile.fingerprint()
+    assert bound_fingerprint(profile) == profile.fingerprint()
+
+
+def test_binding_requires_every_declared_slot_and_revalidates_values() -> None:
+    with pytest.raises(OperatorProfileBindingError) as missing:
+        bind_operator_profile(_slotted_payload(), {"domain_root": "/var/www/site"})
+    assert any(
+        item == f"{OPERATOR_PROFILE_BINDING_MISSING}:owner"
+        for item in missing.value.violations
+    )
+
+    with pytest.raises(OperatorProfileBindingError) as invalid:
+        bind_operator_profile(
+            _slotted_payload(),
+            {
+                **_settings(),
+                "external_log": (
+                    "/var/www/wordpress/wp-content/themes/qoe-nutrivip/debug.log"
+                ),
+            },
+        )
+    assert any(
+        item.startswith(OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN)
+        for item in invalid.value.violations
+    )
+
+    with pytest.raises(OperatorProfileBindingError) as traversal:
+        bind_operator_profile(_slotted_payload(), {**_settings(), "domain_root": "/var/www/../etc"})
+    assert f"{OPERATOR_PROFILE_BINDING_INVALID}:domain_root" in traversal.value.violations
+
+
+def test_root_marker_resolves_to_the_domain_root_itself() -> None:
+    bound = bind_operator_profile(_slotted_payload(), _settings())
+
+    assert bound.domain_paths[0].root is True
+    assert bound.domain_paths[0].path == "/"
+    assert operator_declared_path(bound.domain_root, bound.domain_paths[0]).as_posix() == (
+        bound.domain_root
+    )
+    with pytest.raises(OperatorPathError) as error:
+        operator_declared_path(bound.domain_root, {"path": "/", "root": False})
+    assert error.value.code == "OPERATOR_PATH_OUTSIDE_DOMAIN"
+
+    with pytest.raises(ValidationError, match=OPERATOR_PROFILE_ROOT_PATH_INVALID):
+        OperatorDomainPath(path="/", operations=["read"])

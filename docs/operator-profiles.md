@@ -1,6 +1,6 @@
 # Operator profiles and session facts
 
-SDK 0.12.0 adds the level-2 server-operator contract of ADR-0021 (row 4.2), additively inside
+SDK 0.12.0 added the level-2 server-operator contract; 0.12.1 adds settings slots, the root marker, the external-log check and the two fingerprints of ADR-0021 (row 4.2), additively inside
 manifest schema `6.0`. A plugin declares one or more `operator_profiles`; the Host freezes a profile
 fingerprint in the store grant and copies the typed `SessionFacts` of each close into the entry
 register. The SDK validates declarations and facts; it never parses a command, classifies a path or
@@ -130,6 +130,7 @@ is an example id, not a reserved name.
 | `operator_profiles[].domain_ref` | the business domain of the changes: a known root or a provider subdomain (`content.wordpress`, `erp`) |
 | `operator_profiles[].transports` | one or more of `ssh`, `ssm`; the Host never branches on the value |
 | `operator_profiles[].domain_root` | absolute POSIX path that bounds every declared and runtime path |
+| `operator_profiles[].settings_slots` | optional closed slots filled by `bind_operator_profile`: `domain_root`, `owner`, `group`, `site_urls`, `service`, `external_log` |
 | `operator_profiles[].domain_paths` | at least one `path` with closed `operations`; see section 4 |
 | `operator_profiles[].disposable_paths` | caches and temporaries where `-rw` may delete freely; each must be inside a domain path |
 | `operator_profiles[].onboarding` | `owner` and optional `group` the onboarding script applies |
@@ -143,6 +144,46 @@ is an example id, not a reserved name.
 stores it in the grant; any profile change produces a new fingerprint and the grant becomes stale
 until a person re-approves it. Do not reorder or reformat a profile expecting the same fingerprint:
 only field values and enum values are canonicalised.
+
+### Settings slots and binding
+
+A profile that ships as a shape template declares `settings_slots` and keeps neutral, valid values
+for the fields those slots cover. The one binding boundary is:
+
+```python
+from nutria_plugin import bind_operator_profile, bound_fingerprint, structural_fingerprint
+
+bound = bind_operator_profile(profile, {
+    "domain_root": "/var/www/wordpress/wp-content/themes/qoe-nutrivip",
+    "owner": "www-data",
+    "group": "www-data",
+    "site_urls": ["https://nutrivip.es/", "https://nutrivip.es/tienda/"],
+    "service": "php8.5-fpm",
+    "external_log": "/var/log/php8.5-fpm.log",  # or None
+})
+assert structural_fingerprint(profile) == structural_fingerprint(bound)
+assert bound_fingerprint(profile) != bound_fingerprint(bound)
+```
+
+The helper re-validates the bound result with the normal `OperatorProfile` model. A missing slot is
+`OPERATOR_PROFILE_BINDING_MISSING:<slot>`; a malformed value or a bound profile that fails the
+normal rules is `OPERATOR_PROFILE_BINDING_INVALID:<detail>`. Callers never need `model_construct`
+or a validator bypass.
+
+| Slot | Effect |
+|---|---|
+| `domain_root` | replaces `domain_root`; every relative declaration follows it |
+| `owner`, `group` | replaces `onboarding.owner` / `onboarding.group` |
+| `site_urls` | requires exactly one `url_status` template and expands it into one check per URL, preserving the template's position and expected codes; ids are derived from the URL path (`home-status`, `tienda-status`, ...) |
+| `service` | fills every `service_active.service` |
+| `external_log` | fills every `external_log_tail.path`; `None` removes those checks (an internal log can use `log_no_new_pattern`) |
+
+`structural_fingerprint()` is the grant comparison: it replaces every declared slot value with a
+stable marker (and collapses the configured URL list to one marker with the same expected codes),
+so editing a store value does not look like a new profile. `bound_fingerprint()` is the plain
+profile hash including the bound values. For a grant, compute the structural fingerprint from the
+**declared/unbound** profile; report the bound fingerprint separately as the effective settings
+version.
 
 ## 4. Paths and the domain root
 
@@ -167,6 +208,13 @@ command.
 - an absolute path outside `domain_root` (`OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN`), including a
   sibling whose name starts with the same text (`/var/www/site-other` is not inside `/var/www/site`);
 - a duplicate path or a duplicate operation.
+
+A declaration may mean the domain root itself with the explicit marker
+`{"path": "/", "root": true}`. `"/"` is only a declaration marker: `operator_absolute_path` still
+rejects it at runtime, so an agent value cannot turn into the configured root. Use
+`operator_declared_path(domain_root, domain_path)` for declarations; it resolves a `root=True` path
+to `domain_root` and every other declaration through `operator_absolute_path`. A `"/"` path without
+`root: true`, or `root: true` with any other path, is `OPERATOR_PROFILE_ROOT_PATH_INVALID`.
 
 `domain_root` itself must be absolute, non-root, canonical and free of traversal. Relative paths
 resolve against it. Use `operator_absolute_path(domain_root, path)` at runtime; it raises
@@ -242,6 +290,7 @@ They are discriminated by `kind`:
 |---|---|---|
 | `url_status` | `url`, `expected_codes` | one origin URL answers one of the declared HTTP codes |
 | `log_no_new_pattern` | `path`, `pattern` | the log has no new match of the pattern since the baseline |
+| `external_log_tail` | `path`, `pattern`, `helper_command`, `window_bytes` | the external log has no new match since the baseline, read through one fixed helper |
 | `service_active` | `service` | the service is active |
 
 `url_status.url` is an absolute `http` or `https` URL with no credentials. `expected_codes` contains
@@ -249,6 +298,14 @@ They are discriminated by `kind`:
 need not be inside a domain path; a debug log is often outside the theme). `pattern` is a non-empty
 text up to 500 characters with no control characters. `service_active.service` uses a systemd-style
 unit pattern.
+
+`external_log_tail` is for an exact log file **outside** the domain. `path` must be absolute,
+canonical and outside `domain_root`; a path inside the domain is
+`OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN`. `helper_command` names a declared `ro` command with
+no placeholders; the helper itself hard-codes the file and the tail window, so it accepts no path,
+offset or line count from the agent. `window_bytes` is 1 KiB to 16 MiB (default 1 MiB). The plugin
+does the baseline comparison from the helper's size and tail. A missing helper command or a helper
+with placeholders/non-`ro` mode is `OPERATOR_PROFILE_EXTERNAL_LOG_HELPER`.
 
 Smoke checks feed `SessionVerification`: a single `mismatch` makes the overall state `mismatch`; with
 no mismatch, any `unavailable` check (or no checks at all) makes it `unavailable`; only all-verified
@@ -371,16 +428,21 @@ facts with a `reconciliation_ref` instead of raising.
 | `check_operator_profile(profile, capabilities=...)` | stable `OPERATOR_PROFILE_*` violations |
 | `check_operator_profiles(profiles, capabilities=...)` | the whole manifest list, including duplicate ids |
 | `assert_operator_profiles(...)` | raises `OperatorProfileError` with `.violations` |
+| `bind_operator_profile(profile, settings)` | fill declared settings slots and re-validate |
+| `structural_fingerprint`, `bound_fingerprint` | structure-only and effective profile hashes |
 | `render_operator_argv(...)` | exact argv with typed placeholders |
 | `operator_absolute_path`, `operator_path_within` | runtime path containment |
+| `operator_declared_path` | declared paths, including the explicit root marker |
 | `check_session_facts`, `parse_session_facts`, `extract_session_facts` | typed close facts |
 
 Shared cases both sides run:
 
 - `OPERATOR_PROFILE_CONFORMANCE_VECTORS`: valid profile, duplicate command ids, shell metacharacters,
-  unknown and unused placeholders, traversal, an absolute path outside the domain, a disposable path
-  outside a domain path, claims not excluded, an exclude covering a domain path, unknown/public role
-  capabilities, read-only completion basis, `exec` without commands and duplicate smoke ids.
+  unknown and unused placeholders, traversal, an absolute path outside the domain, the explicit root
+  marker and its missing flag, an external log inside the domain or without a fixed helper, a
+  disposable path outside a domain path, claims not excluded, an exclude covering a domain path,
+  unknown/public role capabilities, read-only completion basis, `exec` without commands, an unused
+  settings slot and duplicate smoke ids.
 - `OPERATOR_PATH_CONFORMANCE_VECTORS`: relative and absolute paths, traversal, outside paths,
   prefix lookalikes, empty paths, double slashes and backslashes.
 - `SESSION_FACTS_CONFORMANCE_VECTORS`: verified close, accepted command with reconciliation, an

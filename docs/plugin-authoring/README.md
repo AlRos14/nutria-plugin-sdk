@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.12.0** (manifest schema `6.0`).
+**Last verified against SDK 0.12.1** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -569,6 +569,19 @@ a disposable path and is covered by a git exclude. Call
 `render_operator_argv(command, values, domain_root=...)` at runtime. The close returns
 `SessionFacts` at `operation_facts.session_facts`; see the facts table in section 5.4.
 
+SDK 0.12.1 adds two authoring tools for store-specific profiles:
+
+- declare `settings_slots` (`domain_root`, `owner`, `group`, `site_urls`, `service`,
+  `external_log`) and call `bind_operator_profile(profile, settings)` once at startup; the helper
+  fills the values and re-validates the bound profile (no `model_construct` or validator bypass);
+- declare the domain root itself with `{"path": "/", "root": true}` and use
+  `operator_declared_path` for declarations; runtime agent values still go through
+  `operator_absolute_path`.
+
+`structural_fingerprint(profile)` is the grant hash that ignores settings values;
+`bound_fingerprint(bound)` is the effective profile hash. Use `external_log_tail` for an exact log
+outside the domain, read through a declared `ro` command with no placeholders.
+
 ## 5. Preview → approval → execute → receipt
 
 (`Host:docs/adr/0005-prepared-action-exact-effect.md`, `Host:src/ai/tools/prepared_actions.py`,
@@ -866,6 +879,8 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `load_family(root, major)`, `family_verb(verb_ref)`, `FamilyDefinition`, `FamilyVerb` | read the family fields and the `conformance_vectors` your tests run |
 | `check_operator_profile(profile, capabilities=…)`, `check_operator_profiles(profiles, capabilities=…)` | operator paths, commands, smoke checks, claims and role capabilities conform; returns stable codes |
 | `assert_operator_profiles(...)`, `OperatorProfileError` | the same check raising every violation |
+| `bind_operator_profile(profile, settings)`, `OperatorProfileBindingError` | fill declared settings slots and re-validate |
+| `structural_fingerprint(profile)`, `bound_fingerprint(bound)`, `operator_declared_path(...)` | grant hash, effective hash and declared root paths |
 | `operator_absolute_path(root, path)`, `operator_path_within(root, path)` | a runtime path is inside the declared domain; no traversal |
 | `render_operator_argv(command, values, domain_root=…)` | exact argv from typed placeholders; `OperatorCommandError` carries a stable code |
 | `check_session_facts(value)`, `parse_session_facts(value)`, `extract_session_facts(result)` | typed close facts; `SessionFactsError` carries the violations |
