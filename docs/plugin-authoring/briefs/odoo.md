@@ -47,6 +47,15 @@ The current SDK has no `odoo` or `erp` domain. Use a current allowed domain such
 when it accurately describes a capability. A future `erp` domain is planned, not available in schema 6.0; do not add
 it to a current manifest.
 
+## Level-2 addons operator (SDK 0.12+, phase 4.6)
+
+The `erp` domain exists since SDK 0.10 and is the domain reference for an Odoo addons operator
+profile. A later phase may declare `manifest.operator_profiles` for the addons directory, the exact
+module-update command and service/login smoke checks. Database migrations performed by the module
+update are outside the git receipt; a failed check goes to a person, not automatic rollback. Follow
+[operator-profiles.md](../../operator-profiles.md) when that phase starts; it does not change the
+read-only inventory described here.
+
 ## Store access
 
 Create or configure one integration user per Odoo store with only the groups and record access required by the

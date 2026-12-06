@@ -40,6 +40,17 @@ They must be released before the Woo migration uses them. Do not put a family de
 an SDK 0.8.0 manifest. Until then, existing Host tools remain authoritative and the plugin must not offer duplicate
 catalogue or order capabilities.
 
+## Level-2 child-theme operator (SDK 0.12+)
+
+ADR-0021 adds a second WordPress path that is not a capability family: a server-operator profile for
+the child theme. When that phase starts, declare `manifest.operator_profiles` (profile id
+`wp-child-theme` is the sample, not a reserved name) with the theme directory, closed operations,
+exact git commands, smoke checks and the role map. The full contract and a complete sample manifest
+are in [operator-profiles.md](../../operator-profiles.md); use
+`check_operator_profiles`, `operator_absolute_path` and `render_operator_argv` in the plugin tests.
+The agent still never reads `wp-config.php`; WordPress content that lives in the database uses the
+WordPress REST path and is outside the git receipt.
+
 ## Current Host behavior to preserve
 
 The Host currently owns Woo product and order operations, including catalogue search/read, stock and availability,

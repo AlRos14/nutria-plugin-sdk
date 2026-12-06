@@ -26,6 +26,7 @@ from .capabilities import (
     _is_artifact_type,
 )
 from .health import HealthSpec
+from .operator import OperatorProfile, check_operator_profiles
 
 _SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\."
@@ -333,6 +334,7 @@ class PluginManifest(BaseModel):
     world_providers: List[WorldProviderDescriptor] = Field(..., min_length=1)
     tags: List[str] = Field(default_factory=list)
     reviewable_actions: List[ReviewableActionContract] = Field(default_factory=list)
+    operator_profiles: List[OperatorProfile] = Field(default_factory=list)
     admin_extensions: List[PluginAdminExtension] = Field(default_factory=list)
     admin_flows: List[PluginAdminFlow] = Field(default_factory=list)
     mcp_server_entry: Optional[str] = None  # e.g. "server.py" inside mcp_server_dir
@@ -522,6 +524,19 @@ class PluginManifest(BaseModel):
                     raise ValueError(
                         "reviewable_action_id may only be declared on the action execution capability"
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_operator_profiles(self) -> "PluginManifest":
+        if self.operator_profiles:
+            capability_map = {capability.id: capability for capability in self.capabilities}
+            violations = check_operator_profiles(
+                self.operator_profiles, capabilities=capability_map
+            )
+            if violations:
+                raise ValueError(
+                    "operator profiles are invalid: " + "; ".join(violations)
+                )
         return self
 
     @model_validator(mode="after")

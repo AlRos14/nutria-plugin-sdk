@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.11.0** (manifest schema `6.0`).
+**Last verified against SDK 0.12.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -94,6 +94,7 @@ connection file, so for an MCP plugin change `runtime_types` and add the files b
 | `manifest.world_providers` | at least one, section 4.6 |
 | `manifest.tags` | free strings |
 | `manifest.reviewable_actions` | customer-message style delivery, section 5.7 |
+| `manifest.operator_profiles` | level-2 server domains, section 4.8 |
 | `manifest.admin_extensions`, `manifest.admin_flows` | section 9 |
 | `manifest.mcp_server_entry` | informational; the Host launches the file named by the connection endpoint |
 | `manifest.homepage`, `manifest.license` | optional |
@@ -515,6 +516,59 @@ The codes are `unknown_family_root`, `family_data_invalid`, `unknown_family_majo
 `:<detail>` naming the verb, field or media type.
 Family data and the validator are generic; the SDK contains no shipping logic.
 
+### 4.8 Operator profiles (level 2)
+
+`manifest.operator_profiles` declares a level-2 server domain: the exact paths, closed operations,
+commands, smoke checks, git handling and role capabilities a store grant can approve. The full
+contract and the `wp-child-theme` sample are in
+[operator-profiles.md](../operator-profiles.md); the SDK module is
+`src/nutria_plugin/operator.py::OperatorProfile`.
+
+```json
+"operator_profiles": [{
+  "id": "wp-child-theme",
+  "domain_ref": "content.wordpress",
+  "transports": ["ssh"],
+  "domain_root": "/var/www/nutrivip",
+  "domain_paths": [{
+    "path": "wp-content/themes/nutrivip-child",
+    "operations": ["read", "create", "edit", "delete", "exec"],
+    "sticky": true
+  }],
+  "disposable_paths": ["wp-content/themes/nutrivip-child/.cache"],
+  "onboarding": {"owner": "www-data", "group": "www-data"},
+  "commands": [{
+    "id": "git-status",
+    "argv": ["git", "-C", "{domain}", "status", "--porcelain"],
+    "placeholders": [{"name": "domain", "type": "domain_root"}],
+    "mode": "ro",
+    "completion_basis": "provider_outcome"
+  }],
+  "smoke_checks": [{
+    "id": "home-status", "kind": "url_status",
+    "url": "https://example.test/", "expected_codes": [200, 301, 302]
+  }],
+  "git": {"baseline": "HEAD", "excludes": [".nutria"]},
+  "claims_dir": ".nutria/claims",
+  "roles": {
+    "open": "acme.session.open", "read": "acme.theme.read",
+    "write": "acme.theme.write", "delete": "acme.theme.delete",
+    "exec": "acme.operator.exec", "close": "acme.session.close",
+    "rollback": "acme.session.rollback", "reconcile": "acme.operator.status",
+    "status": "acme.operator.status"
+  }
+}]
+```
+
+Rules that the manifest enforces: paths are relative to `domain_root` or absolute inside it, with no
+`.`/`..`, empty segments or backslashes; commands are argv arrays with a literal executable and
+declared typed placeholders, never a shell string; every role names a capability that exists in the
+manifest and is not offered to `public_customer`; `claims_dir` is inside the domain, does not overlap
+a disposable path and is covered by a git exclude. Call
+`check_operator_profiles(manifest["operator_profiles"], capabilities=...)` in your tests and
+`render_operator_argv(command, values, domain_root=...)` at runtime. The close returns
+`SessionFacts` at `operation_facts.session_facts`; see the facts table in section 5.4.
+
 ## 5. Preview → approval → execute → receipt
 
 (`Host:docs/adr/0005-prepared-action-exact-effect.md`, `Host:src/ai/tools/prepared_actions.py`,
@@ -617,6 +671,7 @@ Return facts under `operation_facts` in the structured result
 | `facts.phase` | `single`, `accepted`, `delivered` |
 | `facts.receipt_kinds` | exactly the declared receipts, only on a confirmed mutation |
 | `facts.provider_receipt` | provider identifiers (waybill, message id) |
+| `facts.session_facts` | typed level-2 close facts (`entry_ref`, file counts, diff, commits, verification, rollback, reconciliation); may also arrive as `provider_receipt.session_facts`, see [operator-profiles.md](../operator-profiles.md) |
 | `facts.reconciliation_ref` | how to look the operation up again |
 | `facts.prepared_action_id`, `facts.interaction_ref` | Host lineage; plugins leave them unset |
 
@@ -809,6 +864,12 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `apply_attribute_operation(...)` | oracle for hierarchical writes |
 | `check_family_conformance(capability)` | every `implements` entry matches the packaged family data (returns violation codes) |
 | `load_family(root, major)`, `family_verb(verb_ref)`, `FamilyDefinition`, `FamilyVerb` | read the family fields and the `conformance_vectors` your tests run |
+| `check_operator_profile(profile, capabilities=…)`, `check_operator_profiles(profiles, capabilities=…)` | operator paths, commands, smoke checks, claims and role capabilities conform; returns stable codes |
+| `assert_operator_profiles(...)`, `OperatorProfileError` | the same check raising every violation |
+| `operator_absolute_path(root, path)`, `operator_path_within(root, path)` | a runtime path is inside the declared domain; no traversal |
+| `render_operator_argv(command, values, domain_root=…)` | exact argv from typed placeholders; `OperatorCommandError` carries a stable code |
+| `check_session_facts(value)`, `parse_session_facts(value)`, `extract_session_facts(result)` | typed close facts; `SessionFactsError` carries the violations |
+| `OPERATOR_PROFILE_CONFORMANCE_VECTORS`, `OPERATOR_PATH_CONFORMANCE_VECTORS`, `SESSION_FACTS_CONFORMANCE_VECTORS` | shared operator cases both sides run |
 | `ownership_from_event_payload(payload)` | your event payload is understood |
 | `account_ref()`, `account_environment()`, `plugin_state_dir(default)` | the process reads its account and writes only under the Host state directory |
 | `connection_health(...)`, `parse_connection_health(value)` | the health tool returns the shared object and the Host reads it; errors use `ConnectionHealthError.code` |
@@ -836,6 +897,10 @@ Required test set (see `MRW:tests/`):
    run the `conformance_vectors` from `family_verb(verb_ref)` against your fake provider. For
    `shipping@1` tracking this includes the `delivered` and `incident` cases and the rule that a later
    event wins.
+10. Operator profiles: run the three operator conformance vector sets, then test path traversal and
+    an absolute path outside `domain_root`, a second entry on a claimed path, an over-granting
+    server, a dirty open, a rollback conflict, a failing smoke check with and without automatic
+    rollback, and a close that reports `SessionFacts` for each verification state.
 
 Fake provider pattern: replace the single transport function of your server
 (`_gateway_request`, `_soap_call_sagec` in `MRW:mcp_server/server.py`) with a recording fake, or inject
@@ -873,7 +938,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.11.0,<0.12`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.12.0,<0.13`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -917,9 +982,10 @@ installs (`Host:src/api/routers/admin_plugins.py`). Signature checking is warn-o
 configure secrets and settings, enable, add the connection id to the agent's `allowed_connections`, and
 restart the API if you installed by CLI while it was running (to verify whether a restart is needed for
 your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml`; check its
-pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, and
-one that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11;
-upgrade the Host before releasing that plugin.
+pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, one
+that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11, and
+one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12; upgrade
+the Host before releasing that plugin.
 
 ### 11.3 Live-test checklist
 
@@ -944,7 +1010,7 @@ upgrade the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.11.0,<0.12` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.12.0,<0.13` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

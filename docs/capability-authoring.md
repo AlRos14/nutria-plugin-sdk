@@ -60,6 +60,11 @@ The Host's ReceiptClassifier combines the declared contract and these facts into
 missing becomes `uncertain` and must be reconciled before any retry. `validate_operation_facts` rejects
 contradictions (see the error table).
 
+A level-2 operator close adds a typed `session_facts` object to these facts (entry, file counts, diff,
+commits, verification and rollback). It may be the top-level `session_facts` or arrive under
+`provider_receipt`; `OperationFacts` validates and lifts it. See
+[operator-profiles.md](operator-profiles.md).
+
 ## 4. Data classification
 
 Every input and output declares `data_class`:

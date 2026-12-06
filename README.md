@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.11.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.12.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -30,6 +30,13 @@ message can carry several files. See
 [docs/plugin-authoring/README.md](docs/plugin-authoring/README.md) sections 4.3,
 5.1 and 5.7.
 
+SDK 0.12 adds the level-2 operator contract: optional `operator_profiles` with
+domain paths, exact argv commands, smoke checks, git/claims rules and the role
+map to capabilities, plus typed `SessionFacts` in `operation_facts` and the
+stable runtime operator error codes. See
+[docs/operator-profiles.md](docs/operator-profiles.md). Existing 0.11 manifests
+and tests keep working unchanged.
+
 ## Building a plugin
 
 Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
@@ -37,7 +44,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.11.0
+uv add nutria-plugin==0.12.0
 ```
 
 ## Scaffold and validate
@@ -147,8 +154,8 @@ materialize. It does not execute the tool and should be used in a bounded,
 fixture-backed or read-only MCP integration test.
 
 The package exports the strict manifest, capability, provider, reviewable-action,
-admin extension/flow, account runtime, connection health, bundle, packaging, and
-signing models/functions documented in
+operator-profile, session-facts, admin extension/flow, account runtime, connection
+health, bundle, packaging, and signing models/functions documented in
 [`docs/python-api.md`](docs/python-api.md).
 
 ## Bundle and security rules

@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.11.0 exposes the strict schema 6.0 API.
+SDK 0.12.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -102,6 +102,50 @@ input raises `ConnectionHealthError` with code
 echoing their values. `parse_connection_health` accepts a decoded object or its
 JSON object text. `manifest.health` is `HealthSpec(tool=..., interval_seconds=...)`,
 with a default interval of 900 seconds and bounds of 60–86400.
+
+## Operator profiles and session facts
+
+```python
+from nutria_plugin import (
+    OPERATOR_FILE_CLAIMED, OPERATOR_ERROR_CODES,
+    OperatorProfile, OperatorCommandError,
+    check_operator_profiles, render_operator_argv,
+    operator_absolute_path, operator_path_within,
+    SessionFacts, check_session_facts, parse_session_facts, extract_session_facts,
+    OPERATOR_PROFILE_CONFORMANCE_VECTORS, OPERATOR_PATH_CONFORMANCE_VECTORS,
+    SESSION_FACTS_CONFORMANCE_VECTORS,
+)
+
+manifest = PluginManifest.from_file(Path("plugin.json"))
+violations = check_operator_profiles(
+    manifest.operator_profiles,
+    capabilities={capability.id: capability for capability in manifest.capabilities},
+)  # [] when every profile conforms
+
+profile = manifest.operator_profiles[0]
+fingerprint = profile.fingerprint()          # stored in the Host grant
+absolute = operator_absolute_path(profile.domain_root, "wp-content/themes/child")
+
+argv = render_operator_argv(
+    profile.commands[0],
+    {"message": "Fix the header"},
+    domain_root=profile.domain_root,
+)
+
+facts = check_session_facts(payload)         # [] or stable SESSION_FACTS_* codes
+typed = parse_session_facts(payload)         # SessionFacts, or SessionFactsError
+lifted = extract_session_facts(tool_result)  # structured result / operation facts / receipt
+```
+
+`OPERATOR_ERROR_CODES` is the closed set of runtime facts a plugin reports when it refuses or cannot
+complete an entry operation (`OPERATOR_FILE_CLAIMED`, `OPERATOR_DOMAIN_DIRTY`,
+`OPERATOR_ROLLBACK_CONFLICT`, `OPERATOR_EXTERNAL_ORIGIN`, `OPERATOR_GRANT_EXCEEDED`,
+`OPERATOR_NOT_GRANTED`, `OPERATOR_ENTRY_EXPIRED`, `OPERATOR_ENTRY_REVOKED`). `render_operator_argv`
+only accepts declared placeholders; a missing, unknown or ill-typed value raises
+`OperatorCommandError` and never echoes the value. `SessionFacts` is also accepted inside
+`operation_facts.provider_receipt.session_facts` (or as the receipt itself when it carries
+`entry_ref` and `verification`); `OperationFacts` lifts it into its typed `session_facts` field. See
+[operator-profiles.md](operator-profiles.md).
 
 ## Bundles and packaging
 

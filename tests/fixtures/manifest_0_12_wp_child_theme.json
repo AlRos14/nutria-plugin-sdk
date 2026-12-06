@@ -1,0 +1,320 @@
+{
+  "schema_version": "6.0",
+  "id": "nutria-wordpress-operator",
+  "name": "WordPress operator (test fixture)",
+  "version": "0.12.0",
+  "description": "Test fixture: a child-theme operator profile and its role capabilities. Not a shipped plugin.",
+  "author": "Nutria",
+  "runtime_types": ["remote_mcp"],
+  "capabilities": [
+    {
+      "id": "wp.theme.read",
+      "title": "Read a theme file",
+      "description": "Read one file inside the approved child-theme domain.",
+      "domains": ["content.wordpress"],
+      "effect": "read",
+      "effect_scope": "world",
+      "tool": "read_theme_file",
+      "requirements": {
+        "authority": "read",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "model",
+      "produces": [
+        {
+          "result_path": ".file",
+          "resource_type": "wp.theme_file",
+          "output_name": "file",
+          "data_class": "non_personal"
+        }
+      ]
+    },
+    {
+      "id": "wp.theme.write",
+      "title": "Write a theme file",
+      "description": "Create or edit one file inside the approved child-theme domain.",
+      "domains": ["content.wordpress"],
+      "effect": "write",
+      "effect_scope": "world",
+      "tool": "write_theme_file",
+      "requirements": {
+        "authority": "write_internal",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "operator_entry_required",
+        "safe_summary": "Only an open operator entry with a write grant may change files."
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["wp.theme.changed"],
+        "basis": "confirmed_mutation",
+        "targets": "single"
+      }
+    },
+    {
+      "id": "wp.theme.delete",
+      "title": "Delete a theme file",
+      "description": "Delete one file inside the approved child-theme domain.",
+      "domains": ["content.wordpress"],
+      "effect": "write",
+      "effect_scope": "world",
+      "tool": "delete_theme_file",
+      "requirements": {
+        "authority": "write_internal",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "operator_entry_required",
+        "safe_summary": "Only an open operator entry with a delete grant may delete files."
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["wp.theme.deleted"],
+        "basis": "confirmed_mutation",
+        "targets": "single"
+      }
+    },
+    {
+      "id": "wp.operator.exec",
+      "title": "Run an exact profile command",
+      "description": "Run one exact command declared by the operator profile.",
+      "domains": ["content.wordpress"],
+      "effect": "write",
+      "effect_scope": "world",
+      "tool": "run_operator_command",
+      "requirements": {
+        "authority": "write_internal",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "operator_entry_required",
+        "safe_summary": "Only an open operator entry may run a declared command."
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["wp.command.completed"],
+        "basis": "provider_outcome",
+        "targets": "single"
+      }
+    },
+    {
+      "id": "wp.session.open",
+      "title": "Open an operator entry",
+      "description": "Open one entry for the approved profile and operation set.",
+      "domains": ["content.wordpress"],
+      "effect": "write",
+      "effect_scope": "world",
+      "tool": "open_operator_entry",
+      "requirements": {
+        "authority": "write_internal",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "operator_entry_required",
+        "safe_summary": "The Host opens an entry only from a grant or an approved elevation."
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["wp.session.opened"],
+        "basis": "confirmed_mutation",
+        "targets": "single"
+      }
+    },
+    {
+      "id": "wp.session.close",
+      "title": "Close an operator entry",
+      "description": "Commit the entry's own paths, report the diff and verify the smoke checks.",
+      "domains": ["content.wordpress"],
+      "effect": "write",
+      "effect_scope": "world",
+      "tool": "close_operator_entry",
+      "requirements": {
+        "authority": "write_internal",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "operator_entry_required",
+        "safe_summary": "The Host closes an entry with the frozen session facts."
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["wp.session.closed"],
+        "basis": "verified_readback",
+        "targets": "single"
+      }
+    },
+    {
+      "id": "wp.session.rollback",
+      "title": "Roll back an operator entry",
+      "description": "Revert the entry's own commit and report the rollback facts.",
+      "domains": ["content.wordpress"],
+      "effect": "write",
+      "effect_scope": "world",
+      "tool": "rollback_operator_entry",
+      "requirements": {
+        "authority": "write_internal",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "host",
+      "non_callable_reason": {
+        "code": "operator_entry_required",
+        "safe_summary": "The Host rolls back a closed entry with its frozen commit."
+      },
+      "completion": {
+        "evidence": "declared",
+        "receipts": ["wp.session.rolled_back"],
+        "basis": "verified_readback",
+        "targets": "single"
+      }
+    },
+    {
+      "id": "wp.operator.status",
+      "title": "Read an operator entry",
+      "description": "Read the entry state and reconcile an accepted command.",
+      "domains": ["content.wordpress"],
+      "effect": "read",
+      "effect_scope": "world",
+      "tool": "read_operator_entry",
+      "requirements": {
+        "authority": "read",
+        "audience": ["private_internal", "team_internal"],
+        "task_context": "required"
+      },
+      "exposure": "model",
+      "produces": [
+        {
+          "result_path": ".status",
+          "resource_type": "wp.operator_status",
+          "output_name": "status",
+          "data_class": "non_personal"
+        }
+      ]
+    }
+  ],
+  "world_providers": [
+    {
+      "id": "wp",
+      "title": "WordPress server",
+      "description": "The exact server domain an operator profile enters.",
+      "resource_types": [
+        {
+          "id": "wp.theme_file",
+          "title": "Theme file",
+          "description": "One file inside the approved child-theme domain.",
+          "identity_fields": ["path"],
+          "inspect_capability": "wp.theme.read"
+        },
+        {
+          "id": "wp.operator_status",
+          "title": "Operator entry",
+          "description": "The live or closed operator entry.",
+          "identity_fields": ["entry_ref"],
+          "inspect_capability": "wp.operator.status"
+        }
+      ]
+    }
+  ],
+  "operator_profiles": [
+    {
+      "id": "wp-child-theme",
+      "domain_ref": "content.wordpress",
+      "transports": ["ssh"],
+      "domain_root": "/var/www/nutrivip",
+      "domain_paths": [
+        {
+          "path": "wp-content/themes/nutrivip-child",
+          "operations": ["read", "create", "edit", "delete", "exec"],
+          "sticky": true
+        }
+      ],
+      "disposable_paths": ["wp-content/themes/nutrivip-child/.cache"],
+      "onboarding": {
+        "owner": "www-data",
+        "group": "www-data"
+      },
+      "commands": [
+        {
+          "id": "git-status",
+          "argv": ["git", "-C", "{domain}", "status", "--porcelain"],
+          "placeholders": [{"name": "domain", "type": "domain_root"}],
+          "mode": "ro",
+          "completion_basis": "provider_outcome"
+        },
+        {
+          "id": "git-commit",
+          "argv": ["git", "-C", "{domain}", "commit", "-m", "{message}"],
+          "placeholders": [
+            {"name": "domain", "type": "domain_root"},
+            {"name": "message", "type": "text"}
+          ],
+          "mode": "rw",
+          "completion_basis": "confirmed_mutation"
+        },
+        {
+          "id": "git-revert",
+          "argv": ["git", "-C", "{domain}", "revert", "--no-edit", "{commit}"],
+          "placeholders": [
+            {"name": "domain", "type": "domain_root"},
+            {"name": "commit", "type": "commit_sha"}
+          ],
+          "mode": "rw",
+          "completion_basis": "verified_readback"
+        },
+        {
+          "id": "cache-flush",
+          "argv": ["wp", "cache", "flush"],
+          "mode": "rw",
+          "completion_basis": "provider_outcome"
+        }
+      ],
+      "smoke_checks": [
+        {
+          "id": "home-status",
+          "kind": "url_status",
+          "url": "https://nutrivip.example/",
+          "expected_codes": [200, 301, 302]
+        },
+        {
+          "id": "php-fatal",
+          "kind": "log_no_new_pattern",
+          "path": "wp-content/debug.log",
+          "pattern": "PHP Fatal error"
+        },
+        {
+          "id": "php-fpm",
+          "kind": "service_active",
+          "service": "php8.2-fpm"
+        }
+      ],
+      "git": {
+        "baseline": "HEAD",
+        "excludes": [".nutria", "wp-content/themes/nutrivip-child/.cache"]
+      },
+      "claims_dir": ".nutria/claims",
+      "roles": {
+        "open": "wp.session.open",
+        "read": "wp.theme.read",
+        "write": "wp.theme.write",
+        "delete": "wp.theme.delete",
+        "exec": "wp.operator.exec",
+        "close": "wp.session.close",
+        "rollback": "wp.session.rollback",
+        "reconcile": "wp.operator.status",
+        "status": "wp.operator.status"
+      }
+    }
+  ]
+}

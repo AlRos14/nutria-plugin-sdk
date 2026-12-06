@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.12.0 (unreleased)
+
+Additive: every 0.11 manifest and test keeps working unchanged; schema `6.0` is unchanged. This is
+the SDK row 4.2 of ADR-0021 (level-2 server operator).
+
+### Operator profiles
+
+- Add optional `manifest.operator_profiles`, a list of `OperatorProfile` (`extra: forbid`) validated
+  by one generic mechanism (`check_operator_profiles`). A profile declares `id`, the business
+  `domain_ref`, supported `transports` (`ssh`, `ssm`), `domain_root`, `domain_paths` with the closed
+  `operations` (`read`, `create`, `edit`, `delete`, `exec`) and `sticky`, `disposable_paths`,
+  `onboarding` (`owner`, `group`), exact `commands`, `smoke_checks`, `git`, `claims_dir` and the nine
+  `roles` (`open`, `read`, `write`, `delete`, `exec`, `close`, `rollback`, `reconcile`, `status`).
+- Reject path traversal, empty segments, backslashes, absolute paths outside `domain_root`,
+  duplicate paths/operations/ids, disposable paths outside a domain path, disposable/claims overlap,
+  a claims directory outside the domain or not covered by a git exclude, and a git exclude that
+  covers a domain path.
+- Commands are argv arrays, never shell strings: the executable is literal; every dynamic part is a
+  declared typed placeholder (`domain_root`, `domain_path`, `text`, `identifier`, `git_ref`,
+  `commit_sha`, `integer`); shell metacharacters, unknown/unused/duplicate placeholders and a
+  placeholder executable are rejected. Add `render_operator_argv` and stable
+  `OperatorCommandError` codes.
+- Add typed smoke checks `url_status` (`expected_codes`), `log_no_new_pattern` and `service_active`.
+  Add `OperatorProfile.fingerprint()` for the Host grant comparison and `sticky_paths()` for the
+  onboarding generator.
+- Role targets must exist in the same manifest and must not be offered to `public_customer`.
+- Add `operator_absolute_path` / `operator_path_within` for runtime path containment.
+
+### Session facts
+
+- Add typed `SessionFacts` (`entry_ref`, `files.created/modified/deleted`, `diff_artifact_ref`,
+  `diff_sha256`, `commit_sha`, `previous_commit`, `claimed_paths`, `verification` with per-check
+  results, `rollback` with `commit_sha`/`of_entry_ref`/`automatic`, `reconciliation_ref`).
+- Add `OperationFacts.session_facts`; `provider_receipt.session_facts` is accepted and lifted into
+  the typed field. A conflict is `SESSION_FACTS_CONFLICT`; a session verification that contradicts
+  `OperationFacts.verification` is rejected.
+- Derive the overall verification state from the checks: any mismatch is `mismatch`; otherwise any
+  unavailable check (or no checks) is `unavailable`; all verified checks are `verified`. Diff and
+  commit pairs travel together; a rollback fact must match the entry's own commit.
+- Add `check_session_facts`, `parse_session_facts`, `extract_session_facts`, `SessionFactsError` and
+  stable `SESSION_FACTS_*` codes.
+
+### Runtime error codes
+
+- Add the closed constants `OPERATOR_FILE_CLAIMED`, `OPERATOR_DOMAIN_DIRTY`,
+  `OPERATOR_ROLLBACK_CONFLICT`, `OPERATOR_EXTERNAL_ORIGIN`, `OPERATOR_GRANT_EXCEEDED`,
+  `OPERATOR_NOT_GRANTED`, `OPERATOR_ENTRY_EXPIRED` and `OPERATOR_ENTRY_REVOKED`, exported in
+  `OPERATOR_ERROR_CODES` and typed as `OperatorErrorCode`.
+
+### Conformance vectors and fixture
+
+- Add `OPERATOR_PROFILE_CONFORMANCE_VECTORS`, `OPERATOR_PATH_CONFORMANCE_VECTORS` and
+  `SESSION_FACTS_CONFORMANCE_VECTORS`.
+- Add `tests/fixtures/manifest_0_12_wp_child_theme.json`, a complete sample manifest with a
+  `wp-child-theme` profile and its role capabilities. It is a test fixture, not a shipped plugin.
+- Add `tests/test_operator_profiles.py` and `tests/test_session_facts.py`.
+
+### Documentation
+
+- Add `docs/operator-profiles.md` (authoring guide, path/command/smoke/git/role rules, session facts
+  and runtime codes), a `docs/manifest.md` section and validation rows, the plugin authoring guide
+  sections 4.8 and 5.4, the Python API reference and the WordPress/Odoo briefs.
+- Bump the package to `0.12.0`; no manifest schema change.
+
 ## 0.11.0 (unreleased)
 
 Additive: every 0.10 manifest and test keeps working unchanged. Two delivery paths can now carry
