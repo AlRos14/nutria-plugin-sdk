@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.12.1** (manifest schema `6.0`).
+**Last verified against SDK 0.12.2** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -687,6 +687,13 @@ Return facts under `operation_facts` in the structured result
 | `facts.session_facts` | typed level-2 close facts (`entry_ref`, file counts, diff, commits, verification, rollback, reconciliation); may also arrive as `provider_receipt.session_facts`, see [operator-profiles.md](../operator-profiles.md) |
 | `facts.reconciliation_ref` | how to look the operation up again |
 | `facts.prepared_action_id`, `facts.interaction_ref` | Host lineage; plugins leave them unset |
+| `facts.provider_usage` | optional provider usage and native cost facts; observational only, allowed on reads and writes |
+
+`ProviderUsageFact` reports `provider`, `sku`, `units`, `unit`, `native_currency`, `native_amount`,
+`cost_basis` (`reported`, `estimated` or `unavailable`), `credential` settings key, and scalar `metadata`.
+The Host decides who pays from the owner of the named
+credential; never expose platform-paid costs in user-visible content. See
+[`docs/capability-authoring.md`](../capability-authoring.md#provider-usage-facts).
 
 ### 5.5 How the Host classifies
 
@@ -873,6 +880,7 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `assert_host_preserves_receipt` | an adapter keeps the receipt |
 | `validate_capability_result(capability, structured_content=…, text_content=…)` | outputs materialise, facts are consistent |
 | `validate_operation_facts(capability, facts)` | facts can satisfy the declared contract |
+| `ProviderUsageFact`, `provider_usage(...)` | validate provider usage, amount basis, credential name and metadata |
 | `apply_conversation_scope(capability, arguments, contact)` | the outside-audience rule |
 | `apply_attribute_operation(...)` | oracle for hierarchical writes |
 | `check_family_conformance(capability)` | every `implements` entry matches the packaged family data (returns violation codes) |
@@ -953,7 +961,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.12.0,<0.13`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.12.2,<0.13`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1025,7 +1033,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.12.0,<0.13` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.12.2,<0.13` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

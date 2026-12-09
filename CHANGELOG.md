@@ -1,6 +1,23 @@
 # Changelog
 
-## 0.12.1 (unreleased)
+## 0.12.2 (unreleased)
+
+Additive: all 0.12.1 operation facts and plugin results keep validating unchanged; manifest schema
+`6.0` is unchanged.
+
+### Provider usage facts
+
+- Add `ProviderUsageFact` and optional `OperationFacts.provider_usage` (at most 20 entries). A fact records
+  provider, SKU, decimal units and optional unit, native currency and amount, cost basis, credential name,
+  and up to 20 scalar metadata values. The amount is required for `reported` and `estimated`, and must be
+  `None` for `unavailable`.
+- Export `ProviderUsageFact` and `provider_usage(...)` from `nutria_plugin`. Usage facts are observational,
+  not mutations or receipts, and validate on read and write capabilities. The Host attributes who pays from
+  the owner of the named credential; plugins must not show platform-paid costs in user-visible content.
+- Update the capability authoring guide, plugin authoring guide and Python API reference; add validation
+  tests for fact fields, amount rules, limits and MCP read-result validation.
+
+## 0.12.1
 
 Additive: every 0.12.0 manifest and profile validates unchanged. This is the SDK row 4.2 follow-up
 for settings-bound operator profiles.
@@ -35,7 +52,7 @@ for settings-bound operator profiles.
   authoring guide for settings slots, the root marker, `external_log_tail` and the two fingerprints.
 - Bump the package to `0.12.1`; no manifest schema change.
 
-## 0.12.0 (unreleased)
+## 0.12.0
 
 Additive: every 0.11 manifest and test keeps working unchanged; schema `6.0` is unchanged. This is
 the SDK row 4.2 of ADR-0021 (level-2 server operator).
@@ -99,6 +116,7 @@ the SDK row 4.2 of ADR-0021 (level-2 server operator).
   sections 4.8 and 5.4, the Python API reference and the WordPress/Odoo briefs.
 - Bump the package to `0.12.0`; no manifest schema change.
 
+## 0.11.0
 ## 0.11.0 (unreleased)
 
 Additive: every 0.10 manifest and test keeps working unchanged. Two delivery paths can now carry

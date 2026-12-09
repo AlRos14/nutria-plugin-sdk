@@ -68,6 +68,7 @@ NESTED_MODELS: tuple[type[BaseModel], ...] = (
     health.ConnectionHealth,
     hierarchy.HierarchicalAttributeDescriptor,
     operation_facts.TargetFact,
+    operation_facts.ProviderUsageFact,
     skills.SkillFrontmatter,
 )
 
@@ -99,6 +100,7 @@ LITERALS: tuple[Any, ...] = (
     operation_facts.VerificationFact,
     operation_facts.TargetOutcome,
     operation_facts.OperationPhase,
+    operation_facts.ProviderUsageCostBasis,
 )
 
 # Names cited by the documents that are NOT part of the SDK. Add a name here only after checking that

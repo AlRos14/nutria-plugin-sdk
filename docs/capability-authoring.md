@@ -65,6 +65,35 @@ commits, verification and rollback). It may be the top-level `session_facts` or 
 `provider_receipt`; `OperationFacts` validates and lifts it. See
 [operator-profiles.md](operator-profiles.md).
 
+### Provider usage facts
+
+`OperationFacts.provider_usage` optionally reports what an external provider used and charged for this
+operation. It is an observational fact, not a mutation, receipt or completion signal, and it is allowed
+on both read and write capabilities. For example:
+
+```json
+{
+  "provider_usage": [{
+    "provider": "openai",
+    "sku": "gpt-image-2.6-sunburst:medium",
+    "units": 1,
+    "unit": "image",
+    "native_currency": "USD",
+    "native_amount": 0.04,
+    "cost_basis": "reported",
+    "credential": "OPENAI_API_KEY",
+    "metadata": {"quality": "medium"}
+  }]
+}
+```
+
+`ProviderUsageFact` has a provider id, SKU, positive decimal units, optional unit, native currency and
+amount, a cost basis (`reported`, `estimated` or `unavailable`), the credential settings key, and up to
+20 scalar metadata entries. Report an amount for `reported` and `estimated`; use `unavailable` with a
+null or omitted amount when the provider did not supply one. `credential` names the secret, never its
+value. The Host decides who pays from the owner of that credential. The plugin must not show
+platform-paid costs in any user-visible content.
+
 ## 4. Data classification
 
 Every input and output declares `data_class`:

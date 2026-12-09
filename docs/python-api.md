@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.12.1 exposes the strict schema 6.0 API.
+SDK 0.12.2 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -35,6 +35,7 @@ from nutria_plugin import (
     canonical_domain, domain_root, is_valid_domain, normalize_domains,
     FamilyDefinition, FamilyVerb, FamilyField, FamilyConformanceVector,
     FamilyLookupError, load_family, family_verb, check_family_conformance,
+    OperationFacts, ProviderUsageFact, provider_usage, extract_operation_facts,
 )
 ```
 
@@ -266,3 +267,25 @@ violations = check_family_conformance(capability)  # [] when every implements en
 `family_domain_outside_root:<verb>`, `family_effect_mismatch:<verb>` and
 `family_completion_basis_mismatch:<verb>`; the full table is in
 [capability-families.md](capability-families.md).
+
+## Provider usage facts
+
+```python
+from nutria_plugin import provider_usage
+
+fact = provider_usage(
+    provider="openai",
+    sku="gpt-image-2.6-sunburst:medium",
+    units=1,
+    unit="image",
+    native_currency="USD",
+    native_amount=0.04,
+    cost_basis="reported",
+    credential="OPENAI_API_KEY",
+)
+```
+
+`ProviderUsageFact` validates the provider's SKU, units, native amount and currency, cost basis, credential
+settings key and scalar metadata. Usage is observational, not a mutation or receipt. The Host decides who
+pays from the owner of the named credential; plugins must not show platform-paid costs in user-visible
+content. See [capability-authoring.md](capability-authoring.md#provider-usage-facts).

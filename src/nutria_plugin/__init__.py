@@ -31,6 +31,9 @@ Packaging:
 
 Signing:
     generate_keypair, sign_manifest, verify_manifest, SignatureStatus
+
+Operation facts:
+    OperationFacts, ProviderUsageFact, extract_operation_facts, provider_usage
 """
 
 import tomllib
@@ -326,10 +329,17 @@ from .artifacts import (
     read_artifact_arguments,
     verify_artifact_output,
 )
-from .operation_facts import OPERATION_FACTS_KEY, OperationFacts, TargetFact, extract_operation_facts
+from .operation_facts import (
+    OPERATION_FACTS_KEY,
+    OperationFacts,
+    ProviderUsageFact,
+    TargetFact,
+    extract_operation_facts,
+    provider_usage,
+)
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.12.1"
+_FALLBACK_VERSION = "0.12.2"
 
 
 def _source_checkout_version() -> str | None:
@@ -648,8 +658,10 @@ __all__ = [
     # Operation facts
     "OPERATION_FACTS_KEY",
     "OperationFacts",
+    "ProviderUsageFact",
     "TargetFact",
     "extract_operation_facts",
+    "provider_usage",
     # Skills
     "SkillFrontmatter",
     "parse_skill_frontmatter",

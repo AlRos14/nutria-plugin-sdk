@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.12.1` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.12.2` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -36,6 +36,11 @@ map to capabilities, plus typed `SessionFacts` in `operation_facts` and the
 stable runtime operator error codes. See
 [docs/operator-profiles.md](docs/operator-profiles.md). Existing 0.11 manifests
 and tests keep working unchanged.
+SDK 0.12.2 adds optional `OperationFacts.provider_usage` records so plugins can
+report provider usage and native prices. The Host attributes costs from the
+owner of the named credential; plugins must not show platform-paid costs in
+user-visible content. See
+[docs/capability-authoring.md](docs/capability-authoring.md#provider-usage-facts).
 
 ## Building a plugin
 
@@ -44,7 +49,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.12.1
+uv add nutria-plugin==0.12.2
 ```
 
 ## Scaffold and validate
