@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.12.2` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.13.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -30,12 +30,16 @@ message can carry several files. See
 [docs/plugin-authoring/README.md](docs/plugin-authoring/README.md) sections 4.3,
 5.1 and 5.7.
 
-SDK 0.12 adds the level-2 operator contract: optional `operator_profiles` with
-domain paths, exact argv commands, smoke checks, git/claims rules and the role
-map to capabilities, plus typed `SessionFacts` in `operation_facts` and the
-stable runtime operator error codes. See
-[docs/operator-profiles.md](docs/operator-profiles.md). Existing 0.11 manifests
-and tests keep working unchanged.
+SDK 0.13 adds the ADR-0022 level-2 operator contract: optional `operator_profiles`
+declare a server (application kind/user/group/root, git-excluded bulk paths,
+database, layer-2 services, smoke checks), the supported UNIX layers
+(0 observe / 1 work / 2 services / 3 administration) with per-layer resource
+limits and entry windows, and the role map to capabilities. Typed
+`SessionFacts` travel in `operation_facts` with the stable runtime operator
+error codes (including `OPERATOR_LAYER_NOT_GRANTED` and
+`OPERATOR_CERTIFICATE_EXPIRED`). See
+[docs/operator-profiles.md](docs/operator-profiles.md). The 0.12 path/operation
+schema never reached production and is removed without a shim.
 SDK 0.12.2 adds optional `OperationFacts.provider_usage` records so plugins can
 report provider usage and native prices. The Host attributes costs from the
 owner of the named credential; plugins must not show platform-paid costs in
@@ -49,7 +53,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.12.2
+uv add nutria-plugin==0.13.0
 ```
 
 ## Scaffold and validate

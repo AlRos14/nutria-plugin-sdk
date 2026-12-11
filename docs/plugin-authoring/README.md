@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.12.2** (manifest schema `6.0`).
+**Last verified against SDK 0.13.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -518,69 +518,61 @@ Family data and the validator are generic; the SDK contains no shipping logic.
 
 ### 4.8 Operator profiles (level 2)
 
-`manifest.operator_profiles` declares a level-2 server domain: the exact paths, closed operations,
-commands, smoke checks, git handling and role capabilities a store grant can approve. The full
-contract and the `wp-child-theme` sample are in
+`manifest.operator_profiles` declares a level-2 **server** (ADR-0022): the application kind, user
+and group, the application root, git-excluded bulk paths, the database, the layer-2 services, smoke
+checks, the supported layers (`0..3`: observe/work/services/administration) and per-layer resource
+limits and windows, plus the role capabilities a store grant can approve. There are no declared
+paths, closed operations or command catalogues any more: the layer's UNIX identity is the
+permission, and access lives only inside the entry window (an OpenSSH certificate per entry). The
+full contract and the `wordpress-server` sample are in
 [operator-profiles.md](../operator-profiles.md); the SDK module is
 `src/nutria_plugin/operator.py::OperatorProfile`.
 
 ```json
 "operator_profiles": [{
-  "id": "wp-child-theme",
+  "id": "wordpress-server",
   "domain_ref": "content.wordpress",
-  "transports": ["ssh"],
-  "domain_root": "/var/www/nutrivip",
-  "domain_paths": [{
-    "path": "wp-content/themes/nutrivip-child",
-    "operations": ["read", "create", "edit", "delete", "exec"],
-    "sticky": true
-  }],
-  "disposable_paths": ["wp-content/themes/nutrivip-child/.cache"],
-  "onboarding": {"owner": "www-data", "group": "www-data"},
-  "commands": [{
-    "id": "git-status",
-    "argv": ["git", "-C", "{domain}", "status", "--porcelain"],
-    "placeholders": [{"name": "domain", "type": "domain_root"}],
-    "mode": "ro",
-    "completion_basis": "provider_outcome"
-  }],
+  "transports": ["ssh", "ssm"],
+  "application_kind": "wordpress",
+  "application_user": "www-data",
+  "application_group": "www-data",
+  "application_root": "/var/www/wordpress",
+  "bulk_paths": ["wp-content/uploads", "wp-content/cache"],
+  "database": {"kind": "mariadb", "name": "wordpress"},
+  "layer2_services": ["nginx", "php8.2-fpm"],
   "smoke_checks": [{
     "id": "home-status", "kind": "url_status",
     "url": "https://example.test/", "expected_codes": [200, 301, 302]
   }],
-  "git": {"baseline": "HEAD", "excludes": [".nutria"]},
-  "claims_dir": ".nutria/claims",
+  "supported_layers": [0, 1],
+  "layer_configs": [{
+    "layer": 1, "cpu_quota": "100%", "memory_max": "1G", "tasks_max": 512,
+    "window_default_seconds": 3600, "window_max_seconds": 7200
+  }],
   "roles": {
     "open": "acme.session.open", "read": "acme.theme.read",
-    "write": "acme.theme.write", "delete": "acme.theme.delete",
-    "exec": "acme.operator.exec", "close": "acme.session.close",
-    "rollback": "acme.session.rollback", "reconcile": "acme.operator.status",
-    "status": "acme.operator.status"
+    "write": "acme.theme.write", "exec": "acme.operator.exec",
+    "close": "acme.session.close", "rollback": "acme.session.rollback",
+    "reconcile": "acme.operator.status", "status": "acme.operator.status"
   }
 }]
 ```
 
-Rules that the manifest enforces: paths are relative to `domain_root` or absolute inside it, with no
-`.`/`..`, empty segments or backslashes; commands are argv arrays with a literal executable and
-declared typed placeholders, never a shell string; every role names a capability that exists in the
-manifest and is not offered to `public_customer`; `claims_dir` is inside the domain, does not overlap
-a disposable path and is covered by a git exclude. Call
-`check_operator_profiles(manifest["operator_profiles"], capabilities=...)` in your tests and
-`render_operator_argv(command, values, domain_root=...)` at runtime. The close returns
+Rules that the manifest enforces: `application_root` is absolute and canonical; bulk paths are
+relative to it or absolute inside it, with no `.`/`..`, empty segments or backslashes; a layer
+window maximum never exceeds the layer ceiling (0/1 ≤ 2 h, 2 ≤ 1 h, 3 ≤ 30 min); every role names a
+capability that exists in the manifest and is not offered to `public_customer`. Call
+`check_operator_profiles(manifest["operator_profiles"], capabilities=...)` in your tests,
+`normalize_operator_layer(...)`/`profile.supports_layer(...)` to resolve the entry layer and
+`operator_absolute_path(profile.application_root, path)` for runtime paths. The close returns
 `SessionFacts` at `operation_facts.session_facts`; see the facts table in section 5.4.
 
-SDK 0.12.1 adds two authoring tools for store-specific profiles:
-
-- declare `settings_slots` (`domain_root`, `owner`, `group`, `site_urls`, `service`,
-  `external_log`) and call `bind_operator_profile(profile, settings)` once at startup; the helper
-  fills the values and re-validates the bound profile (no `model_construct` or validator bypass);
-- declare the domain root itself with `{"path": "/", "root": true}` and use
-  `operator_declared_path` for declarations; runtime agent values still go through
-  `operator_absolute_path`.
-
+Store-specific profiles declare `settings_slots` (`application_root`, `application_user`,
+`application_group`, `database_name`, `site_urls`, `service`, `log_path`) and call
+`bind_operator_profile(profile, settings)` once at startup; the helper fills the values and
+re-validates the bound profile (no `model_construct` or validator bypass).
 `structural_fingerprint(profile)` is the grant hash that ignores settings values;
-`bound_fingerprint(bound)` is the effective profile hash. Use `external_log_tail` for an exact log
-outside the domain, read through a declared `ro` command with no placeholders.
+`bound_fingerprint(bound)` is the effective profile hash.
 
 ## 5. Preview → approval → execute → receipt
 
@@ -885,12 +877,11 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `apply_attribute_operation(...)` | oracle for hierarchical writes |
 | `check_family_conformance(capability)` | every `implements` entry matches the packaged family data (returns violation codes) |
 | `load_family(root, major)`, `family_verb(verb_ref)`, `FamilyDefinition`, `FamilyVerb` | read the family fields and the `conformance_vectors` your tests run |
-| `check_operator_profile(profile, capabilities=…)`, `check_operator_profiles(profiles, capabilities=…)` | operator paths, commands, smoke checks, claims and role capabilities conform; returns stable codes |
+| `check_operator_profile(profile, capabilities=…)`, `check_operator_profiles(profiles, capabilities=…)` | operator server profiles, layers, windows, bulk paths, smoke checks and role capabilities conform; returns stable codes |
 | `assert_operator_profiles(...)`, `OperatorProfileError` | the same check raising every violation |
 | `bind_operator_profile(profile, settings)`, `OperatorProfileBindingError` | fill declared settings slots and re-validate |
-| `structural_fingerprint(profile)`, `bound_fingerprint(bound)`, `operator_declared_path(...)` | grant hash, effective hash and declared root paths |
+| `structural_fingerprint(profile)`, `bound_fingerprint(bound)` | grant hash and effective hash |
 | `operator_absolute_path(root, path)`, `operator_path_within(root, path)` | a runtime path is inside the declared domain; no traversal |
-| `render_operator_argv(command, values, domain_root=…)` | exact argv from typed placeholders; `OperatorCommandError` carries a stable code |
 | `check_session_facts(value)`, `parse_session_facts(value)`, `extract_session_facts(result)` | typed close facts; `SessionFactsError` carries the violations |
 | `OPERATOR_PROFILE_CONFORMANCE_VECTORS`, `OPERATOR_PATH_CONFORMANCE_VECTORS`, `SESSION_FACTS_CONFORMANCE_VECTORS` | shared operator cases both sides run |
 | `ownership_from_event_payload(payload)` | your event payload is understood |
@@ -921,7 +912,7 @@ Required test set (see `MRW:tests/`):
    `shipping@1` tracking this includes the `delivered` and `incident` cases and the rule that a later
    event wins.
 10. Operator profiles: run the three operator conformance vector sets, then test path traversal and
-    an absolute path outside `domain_root`, a second entry on a claimed path, an over-granting
+    an absolute path outside `application_root`, a second entry on a claimed path, an over-granting
     server, a dirty open, a rollback conflict, a failing smoke check with and without automatic
     rollback, and a close that reports `SessionFacts` for each verification state.
 
@@ -961,7 +952,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.12.2,<0.13`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.13.0,<0.14`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1033,7 +1024,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.12.2,<0.13` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.13.0,<0.14` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

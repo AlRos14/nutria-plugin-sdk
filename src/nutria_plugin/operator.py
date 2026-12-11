@@ -1,21 +1,23 @@
-"""Level-2 operator profiles and the session facts a close reports.
+"""Level-2 operator server profiles (ADR-0022) and the session facts a close reports.
 
-An *operator profile* is the manifest's declaration of one server domain: the paths an entry may
-touch, the closed operations each path allows, the exact commands the server's sudoers grants, the
-smoke checks used by automatic rollback, the git baseline and the role map from the Host's operator
-roles to capabilities. The Host stores the profile fingerprint in the grant; the plugin validates
-paths against this declaration and the server's Unix users and permissions remain the authority.
+A *server profile* is the manifest's declaration of one server an agent may enter: the application
+kind, user/group and root, the git-excluded bulk paths, the database, the layer-2 services, smoke
+checks, per-layer resource limits and entry windows, and the layers the profile supports. A *layer*
+is one UNIX identity per agent (``0 observe``, ``1 work``, ``2 services``,
+``3 administration``); the kernel, not a path or command allowlist, decides what that identity may
+do. The Host stores the profile fingerprint in the grant; the plugin opens the session as the layer
+user with an OpenSSH certificate that lives only inside the approved window.
 
 A *session fact* is the typed close receipt: what the entry created, modified and deleted, the diff
-artifact and its hash, the commit and its parent, the verification of the profile's checks and the
-rollback handle. Plugins report it as ``operation_facts.session_facts`` or inside
-``operation_facts.provider_receipt.session_facts``; ``OperationFacts`` lifts the nested form into
-its typed field.
+artifact and its hash, the commit and its parent, the database dump receipt, the verification of the
+profile's checks and the rollback handle. Plugins report it as
+``operation_facts.session_facts`` or inside ``operation_facts.provider_receipt.session_facts``;
+``OperationFacts`` lifts the nested form into its typed field.
 
-The mechanism here is generic: it validates data and renders exact argv. It contains no domain
-logic, no provider name and no command interpretation. ``OPERATOR_PROFILE_CONFORMANCE_VECTORS``,
-``OPERATOR_PATH_CONFORMANCE_VECTORS`` and ``SESSION_FACTS_CONFORMANCE_VECTORS`` are the shared
-cases for plugin tests and Host adapters.
+The mechanism here is generic: it validates data. It contains no domain logic, no provider name and
+no command interpretation.
+``OPERATOR_PROFILE_CONFORMANCE_VECTORS``, ``OPERATOR_PATH_CONFORMANCE_VECTORS`` and
+``SESSION_FACTS_CONFORMANCE_VECTORS`` are the shared cases for plugin tests and Host adapters.
 """
 
 from __future__ import annotations
@@ -24,21 +26,21 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
-from enum import Enum
+from enum import Enum, IntEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal, Union
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
-from .capabilities import CompletionBasis
 from .domains import is_valid_domain
-
-
-def _enum_value(value: Any) -> str:
-    """Return the wire value of an enum member (``str(StrEnum)`` is not portable)."""
-
-    return str(getattr(value, "value", value))
 
 # -------------------------------------------------------------------------------------------------
 # Stable runtime facts a plugin reports when it refuses an operator operation.
@@ -60,6 +62,10 @@ OPERATOR_NOT_GRANTED = "OPERATOR_NOT_GRANTED"
 OPERATOR_ENTRY_EXPIRED = "OPERATOR_ENTRY_EXPIRED"
 #: A person revoked the entry; the next operator call is refused.
 OPERATOR_ENTRY_REVOKED = "OPERATOR_ENTRY_REVOKED"
+#: The grant (or the profile) does not allow this layer for this entry.
+OPERATOR_LAYER_NOT_GRANTED = "OPERATOR_LAYER_NOT_GRANTED"
+#: The OpenSSH user certificate for this entry has expired (sshd refuses it on its own).
+OPERATOR_CERTIFICATE_EXPIRED = "OPERATOR_CERTIFICATE_EXPIRED"
 
 #: Every runtime operator error code, for a Host or plugin that iterates the closed set.
 OPERATOR_ERROR_CODES = frozenset(
@@ -72,6 +78,8 @@ OPERATOR_ERROR_CODES = frozenset(
         OPERATOR_NOT_GRANTED,
         OPERATOR_ENTRY_EXPIRED,
         OPERATOR_ENTRY_REVOKED,
+        OPERATOR_LAYER_NOT_GRANTED,
+        OPERATOR_CERTIFICATE_EXPIRED,
     }
 )
 
@@ -84,6 +92,8 @@ OperatorErrorCode = Literal[
     "OPERATOR_NOT_GRANTED",
     "OPERATOR_ENTRY_EXPIRED",
     "OPERATOR_ENTRY_REVOKED",
+    "OPERATOR_LAYER_NOT_GRANTED",
+    "OPERATOR_CERTIFICATE_EXPIRED",
 ]
 
 # -------------------------------------------------------------------------------------------------
@@ -92,50 +102,27 @@ OperatorErrorCode = Literal[
 
 OPERATOR_PROFILE_MALFORMED = "OPERATOR_PROFILE_MALFORMED"
 OPERATOR_PROFILE_INVALID_DOMAIN_REF = "OPERATOR_PROFILE_INVALID_DOMAIN_REF"
-OPERATOR_PROFILE_DOMAIN_ROOT_INVALID = "OPERATOR_PROFILE_DOMAIN_ROOT_INVALID"
+OPERATOR_PROFILE_APPLICATION_ROOT_INVALID = "OPERATOR_PROFILE_APPLICATION_ROOT_INVALID"
 OPERATOR_PROFILE_PATH_MALFORMED = "OPERATOR_PROFILE_PATH_MALFORMED"
 OPERATOR_PROFILE_PATH_TRAVERSAL = "OPERATOR_PROFILE_PATH_TRAVERSAL"
-OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN = "OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN"
-OPERATOR_PROFILE_DUPLICATE_PATH = "OPERATOR_PROFILE_DUPLICATE_PATH"
-OPERATOR_PROFILE_DUPLICATE_OPERATION = "OPERATOR_PROFILE_DUPLICATE_OPERATION"
+OPERATOR_PROFILE_PATH_OUTSIDE_APPLICATION_ROOT = (
+    "OPERATOR_PROFILE_PATH_OUTSIDE_APPLICATION_ROOT"
+)
 OPERATOR_PROFILE_DUPLICATE_TRANSPORT = "OPERATOR_PROFILE_DUPLICATE_TRANSPORT"
-OPERATOR_PROFILE_DUPLICATE_DISPOSABLE_PATH = "OPERATOR_PROFILE_DUPLICATE_DISPOSABLE_PATH"
-OPERATOR_PROFILE_DISPOSABLE_NOT_IN_DOMAIN = "OPERATOR_PROFILE_DISPOSABLE_NOT_IN_DOMAIN"
-OPERATOR_PROFILE_DISPOSABLE_OVERLAPS_CLAIMS = "OPERATOR_PROFILE_DISPOSABLE_OVERLAPS_CLAIMS"
-OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN = "OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN"
-OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED = "OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED"
-OPERATOR_PROFILE_GIT_EXCLUDE_OUTSIDE_DOMAIN = "OPERATOR_PROFILE_GIT_EXCLUDE_OUTSIDE_DOMAIN"
-OPERATOR_PROFILE_GIT_EXCLUDE_COVERS_DOMAIN_PATH = (
-    "OPERATOR_PROFILE_GIT_EXCLUDE_COVERS_DOMAIN_PATH"
-)
-OPERATOR_PROFILE_DUPLICATE_COMMAND_ID = "OPERATOR_PROFILE_DUPLICATE_COMMAND_ID"
-OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID = "OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID"
-OPERATOR_PROFILE_COMMAND_SHELL_METACHARACTER = (
-    "OPERATOR_PROFILE_COMMAND_SHELL_METACHARACTER"
-)
-OPERATOR_PROFILE_COMMAND_UNKNOWN_PLACEHOLDER = (
-    "OPERATOR_PROFILE_COMMAND_UNKNOWN_PLACEHOLDER"
-)
-OPERATOR_PROFILE_COMMAND_UNUSED_PLACEHOLDER = "OPERATOR_PROFILE_COMMAND_UNUSED_PLACEHOLDER"
-OPERATOR_PROFILE_COMMAND_DUPLICATE_PLACEHOLDER = (
-    "OPERATOR_PROFILE_COMMAND_DUPLICATE_PLACEHOLDER"
-)
-OPERATOR_PROFILE_COMMAND_FIRST_ARGUMENT_PLACEHOLDER = (
-    "OPERATOR_PROFILE_COMMAND_FIRST_ARGUMENT_PLACEHOLDER"
-)
-OPERATOR_PROFILE_COMMAND_COMPLETION_BASIS = "OPERATOR_PROFILE_COMMAND_COMPLETION_BASIS"
-OPERATOR_PROFILE_EXEC_WITHOUT_COMMANDS = "OPERATOR_PROFILE_EXEC_WITHOUT_COMMANDS"
+OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT = "OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT"
 OPERATOR_PROFILE_DUPLICATE_SMOKE_CHECK_ID = "OPERATOR_PROFILE_DUPLICATE_SMOKE_CHECK_ID"
-OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN = "OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN"
+OPERATOR_PROFILE_DUPLICATE_ID = "OPERATOR_PROFILE_DUPLICATE_ID"
+OPERATOR_PROFILE_DUPLICATE_BULK_PATH = "OPERATOR_PROFILE_DUPLICATE_BULK_PATH"
+OPERATOR_PROFILE_DUPLICATE_LAYER2_SERVICE = "OPERATOR_PROFILE_DUPLICATE_LAYER2_SERVICE"
+OPERATOR_PROFILE_DUPLICATE_LAYER = "OPERATOR_PROFILE_DUPLICATE_LAYER"
+OPERATOR_PROFILE_DUPLICATE_LAYER_CONFIG = "OPERATOR_PROFILE_DUPLICATE_LAYER_CONFIG"
+OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED = "OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED"
+OPERATOR_PROFILE_INVALID_LAYER = "OPERATOR_PROFILE_INVALID_LAYER"
+OPERATOR_PROFILE_INVALID_LAYER_WINDOW = "OPERATOR_PROFILE_INVALID_LAYER_WINDOW"
+OPERATOR_PROFILE_INVALID_RESOURCE_LIMITS = "OPERATOR_PROFILE_INVALID_RESOURCE_LIMITS"
+OPERATOR_PROFILE_INVALID_DATABASE = "OPERATOR_PROFILE_INVALID_DATABASE"
 OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY = "OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY"
 OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE = "OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE"
-OPERATOR_PROFILE_DUPLICATE_ID = "OPERATOR_PROFILE_DUPLICATE_ID"
-OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT = "OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT"
-OPERATOR_PROFILE_ROOT_PATH_INVALID = "OPERATOR_PROFILE_ROOT_PATH_INVALID"
-OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN = (
-    "OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN"
-)
-OPERATOR_PROFILE_EXTERNAL_LOG_HELPER = "OPERATOR_PROFILE_EXTERNAL_LOG_HELPER"
 OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED = "OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED"
 
 # -------------------------------------------------------------------------------------------------
@@ -151,15 +138,7 @@ OPERATOR_PROFILE_BINDING_INVALID = "OPERATOR_PROFILE_BINDING_INVALID"
 
 OPERATOR_PATH_MALFORMED = "OPERATOR_PATH_MALFORMED"
 OPERATOR_PATH_TRAVERSAL = "OPERATOR_PATH_TRAVERSAL"
-OPERATOR_PATH_OUTSIDE_DOMAIN = "OPERATOR_PATH_OUTSIDE_DOMAIN"
-
-# -------------------------------------------------------------------------------------------------
-# Command rendering codes.
-# -------------------------------------------------------------------------------------------------
-
-OPERATOR_COMMAND_MISSING_VALUE = "OPERATOR_COMMAND_MISSING_VALUE"
-OPERATOR_COMMAND_UNKNOWN_VALUE = "OPERATOR_COMMAND_UNKNOWN_VALUE"
-OPERATOR_COMMAND_INVALID_VALUE = "OPERATOR_COMMAND_INVALID_VALUE"
+OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT = "OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT"
 
 # -------------------------------------------------------------------------------------------------
 # Session-facts validation codes.
@@ -176,31 +155,37 @@ SESSION_FACTS_CONFLICT = "SESSION_FACTS_CONFLICT"
 SESSION_FACTS_OPERATION_VERIFICATION_MISMATCH = (
     "SESSION_FACTS_OPERATION_VERIFICATION_MISMATCH"
 )
+SESSION_FACTS_DB_BACKUP_INCOMPLETE = "SESSION_FACTS_DB_BACKUP_INCOMPLETE"
 
-_VIOLATION_RE = re.compile(r"OPERATOR_(?:PROFILE|PATH|COMMAND)_[A-Z0-9_]+(?::[^;]+)?")
+_VIOLATION_RE = re.compile(r"OPERATOR_(?:PROFILE|PATH)_[A-Z0-9_]+(?::[^;]+)?")
 _SESSION_VIOLATION_RE = re.compile(r"SESSION_FACTS_[A-Z0-9_]+(?::[^;]+)?")
-_PLACEHOLDER_TOKEN = re.compile(r"\{([a-z][a-z0-9_]{0,40})\}")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 _ENTRY_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$")
-_GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
-_IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
-_NUMBER_RE = re.compile(r"^[0-9]{1,18}$")
 _UNIX_NAME = r"^[a-z_][a-z0-9_.-]{0,31}$"
 _SMOKE_ID = r"^[a-z][a-z0-9-]{0,63}$"
-_COMMAND_ID = r"^[a-z][a-z0-9-]{0,63}$"
-_PLACEHOLDER_NAME = r"^[a-z][a-z0-9_]{0,40}$"
 _CAPABILITY_ID = r"^[a-z][a-z0-9_.-]{0,127}$"
-_SHELL_METACHARACTERS = frozenset(";|&$`<>()\\*?[]\n\r")
+_SERVICE_NAME = r"^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}$"
+_DATABASE_NAME = r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+_CPU_QUOTA = r"^(?:[0-9]{1,4}%|infinity)$"
+_MEMORY_MAX = r"^(?:[0-9]+[KMGT](?:iB)?|infinity)$"
 _CONTROL_CHARACTERS = frozenset(chr(code) for code in range(32)) | {"\x7f"}
 _PROFILE_PATH_CODES = {
     OPERATOR_PATH_MALFORMED: OPERATOR_PROFILE_PATH_MALFORMED,
     OPERATOR_PATH_TRAVERSAL: OPERATOR_PROFILE_PATH_TRAVERSAL,
-    OPERATOR_PATH_OUTSIDE_DOMAIN: OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN,
+    OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT: OPERATOR_PROFILE_PATH_OUTSIDE_APPLICATION_ROOT,
+}
+
+#: The hard ceiling for one entry window, per layer (ADR-0022 §2/§6).
+OPERATOR_LAYER_MAX_WINDOW_SECONDS: dict[int, int] = {
+    0: 2 * 60 * 60,
+    1: 2 * 60 * 60,
+    2: 60 * 60,
+    3: 30 * 60,
 }
 
 
 class OperatorPathError(ValueError):
-    """A path that is empty, malformed, traversing or outside the declared domain root."""
+    """A path that is empty, malformed, traversing or outside the application root."""
 
     def __init__(self, code: str, path: str) -> None:
         self.code = code
@@ -218,14 +203,10 @@ class OperatorProfileError(ValueError):
         )
 
 
-class OperatorCommandError(ValueError):
-    """A command template cannot be rendered with the supplied typed values."""
+def _enum_value(value: Any) -> str:
+    """Return the wire value of an enum member (``str(StrEnum)`` is not portable)."""
 
-    def __init__(self, code: str, command_id: str, detail: str = "") -> None:
-        self.code = code
-        self.command_id = command_id
-        suffix = f":{detail}" if detail else ""
-        super().__init__(f"{code}:{command_id}{suffix}")
+    return str(getattr(value, "value", value))
 
 
 def _path_parts(value: str) -> tuple[bool, list[str]]:
@@ -255,7 +236,7 @@ def _join_path(absolute: bool, parts: Sequence[str]) -> str:
     return "/" + body if absolute else body
 
 
-def _normalize_domain_root(value: str) -> str:
+def _normalize_application_root(value: str) -> str:
     absolute, parts = _path_parts(value)
     if not absolute or not parts:
         raise OperatorPathError(OPERATOR_PATH_MALFORMED, value)
@@ -269,71 +250,147 @@ def _normalize_declared_path(value: str) -> str:
 
 def _profile_path(value: str) -> str:
     try:
-        return _normalize_declared_path(value)
+        normalized = _normalize_declared_path(value)
     except OperatorPathError as exc:
         code = _PROFILE_PATH_CODES.get(exc.code, OPERATOR_PROFILE_PATH_MALFORMED)
         raise ValueError(f"{code}:{exc.path}") from exc
+    if normalized == "/":
+        raise ValueError(f"{OPERATOR_PROFILE_PATH_MALFORMED}:{value}")
+    return normalized
 
 
-def _profile_domain_root(value: str) -> str:
+def _profile_application_root(value: str) -> str:
     try:
-        return _normalize_domain_root(value)
+        return _normalize_application_root(value)
     except OperatorPathError as exc:
-        raise ValueError(f"{OPERATOR_PROFILE_DOMAIN_ROOT_INVALID}:{exc.path}") from exc
+        raise ValueError(f"{OPERATOR_PROFILE_APPLICATION_ROOT_INVALID}:{exc.path}") from exc
 
 
-def operator_absolute_path(domain_root: str, path: str) -> PurePosixPath:
-    """Resolve ``path`` (relative or absolute) and require it inside ``domain_root``.
+def operator_absolute_path(application_root: str, path: str) -> PurePosixPath:
+    """Resolve ``path`` (relative or absolute) and require it inside ``application_root``.
 
-    Relative paths resolve against the domain root. Absolute paths must be the root itself or a
-    descendant. The function raises :class:`OperatorPathError` with a stable code; it never
+    Relative paths resolve against the application root. Absolute paths must be the root itself or
+    a descendant. The function raises :class:`OperatorPathError` with a stable code; it never
     normalises ``..`` away, so a traversal attempt is reported instead of silently contained.
     """
 
-    root = PurePosixPath(_normalize_domain_root(domain_root))
+    root = PurePosixPath(_normalize_application_root(application_root))
     absolute, parts = _path_parts(path)
-    candidate = (
-        PurePosixPath(_join_path(True, parts)) if absolute else root.joinpath(*parts)
-    )
+    candidate = PurePosixPath(_join_path(True, parts)) if absolute else root.joinpath(*parts)
     if candidate == root or root in candidate.parents:
         return candidate
-    raise OperatorPathError(OPERATOR_PATH_OUTSIDE_DOMAIN, path)
+    raise OperatorPathError(OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT, path)
 
 
-def operator_path_within(domain_root: str, path: str) -> bool:
-    """Whether ``path`` resolves inside ``domain_root``; malformed input is simply not within."""
+def operator_path_within(application_root: str, path: str) -> bool:
+    """Whether ``path`` resolves inside ``application_root``; malformed input is simply not within."""
 
     try:
-        operator_absolute_path(domain_root, path)
+        operator_absolute_path(application_root, path)
     except OperatorPathError:
         return False
     return True
 
 
-def operator_declared_path(
-    domain_root: str,
-    domain_path: "OperatorDomainPath | Mapping[str, Any] | str",
-) -> PurePosixPath:
-    """Resolve one *declared* domain path.
+def _profile_bulk_path(application_root: str, value: str) -> str:
+    """One git-excluded bulk path, normalised to a path relative to the application root."""
 
-    ``OperatorDomainPath(root=True)`` means the domain root itself and resolves to ``domain_root``;
-    every other declaration is an ordinary path bounded by :func:`operator_absolute_path`. Runtime
-    values supplied by an agent must never use this helper: they are always plain paths.
-    """
+    try:
+        absolute = operator_absolute_path(application_root, value)
+    except OperatorPathError as exc:
+        code = _PROFILE_PATH_CODES.get(exc.code, OPERATOR_PROFILE_PATH_MALFORMED)
+        raise ValueError(f"{code}:{exc.path}") from exc
+    root = PurePosixPath(_normalize_application_root(application_root))
+    if absolute == root:
+        raise ValueError(f"{OPERATOR_PROFILE_PATH_MALFORMED}:{value}")
+    return absolute.relative_to(root).as_posix()
 
-    if isinstance(domain_path, str):
-        return operator_absolute_path(domain_root, domain_path)
-    if isinstance(domain_path, Mapping):
-        root = bool(domain_path.get("root"))
-        path = str(domain_path.get("path") or "")
-    else:
-        root = bool(getattr(domain_path, "root", False))
-        path = str(getattr(domain_path, "path", ""))
-    if root:
-        if path != "/":
-            raise OperatorPathError(OPERATOR_PATH_MALFORMED, path)
-        return PurePosixPath(_normalize_domain_root(domain_root))
-    return operator_absolute_path(domain_root, path)
+
+class OperatorLayer(IntEnum):
+    """One UNIX identity per agent. Layers are cumulative in power, separate in identity."""
+
+    OBSERVE = 0
+    WORK = 1
+    SERVICES = 2
+    ADMINISTRATION = 3
+
+    @property
+    def label(self) -> str:
+        """The plain layer name: ``observe``, ``work``, ``services`` or ``administration``."""
+
+        return _LAYER_NAMES[int(self)]
+
+
+_LAYER_NAMES: dict[int, str] = {
+    0: "observe",
+    1: "work",
+    2: "services",
+    3: "administration",
+}
+_LAYER_BY_NAME: dict[str, OperatorLayer] = {
+    name: OperatorLayer(number) for number, name in _LAYER_NAMES.items()
+}
+_LAYER_BY_NAME.update(
+    {
+        "observe": OperatorLayer.OBSERVE,
+        "ro": OperatorLayer.OBSERVE,
+        "work": OperatorLayer.WORK,
+        "rw": OperatorLayer.WORK,
+        "services": OperatorLayer.SERVICES,
+        "ops": OperatorLayer.SERVICES,
+        "administration": OperatorLayer.ADMINISTRATION,
+        "admin": OperatorLayer.ADMINISTRATION,
+        "root": OperatorLayer.ADMINISTRATION,
+    }
+)
+
+
+def normalize_operator_layer(value: Any) -> OperatorLayer:
+    """Return the layer for an int, a numeric string or a layer name; raise ``ValueError`` else."""
+
+    if isinstance(value, OperatorLayer):
+        return value
+    if isinstance(value, bool):
+        raise ValueError(f"{OPERATOR_PROFILE_INVALID_LAYER}:{value}")
+    if isinstance(value, int) and 0 <= value <= 3:
+        return OperatorLayer(value)
+    if isinstance(value, str):
+        text = value.strip().casefold()
+        if text in _LAYER_BY_NAME:
+            return _LAYER_BY_NAME[text]
+        if text.isdigit() and 0 <= int(text) <= 3:
+            return OperatorLayer(int(text))
+        if text.startswith("layer") and text[5:].strip().isdigit():
+            number = int(text[5:].strip())
+            if 0 <= number <= 3:
+                return OperatorLayer(number)
+    raise ValueError(f"{OPERATOR_PROFILE_INVALID_LAYER}:{value}")
+
+
+def operator_layer_name(layer: Any) -> str:
+    """The plain name of a layer (``observe``/``work``/``services``/``administration``)."""
+
+    return _LAYER_NAMES[int(normalize_operator_layer(layer))]
+
+
+def _coerce_layer(value: Any) -> Any:
+    try:
+        return normalize_operator_layer(value)
+    except ValueError:
+        return value
+
+
+#: A layer as declared in JSON: ``0``..``3`` or its plain name.
+OperatorLayerValue = Annotated[OperatorLayer, BeforeValidator(_coerce_layer)]
+
+
+# Default per-layer limits/windows, used when a profile declares no config for a layer.
+_DEFAULT_LAYER_SPECS: dict[int, tuple[str, str, int, int, int]] = {
+    0: ("100%", "512M", 256, 3600, 7200),
+    1: ("100%", "1G", 512, 3600, 7200),
+    2: ("150%", "1G", 512, 1800, 3600),
+    3: ("200%", "2G", 1024, 900, 1800),
+}
 
 
 class OperatorTransport(str, Enum):
@@ -343,22 +400,89 @@ class OperatorTransport(str, Enum):
     SSM = "ssm"
 
 
-class OperatorPathOperation(str, Enum):
-    """Closed operation vocabulary one domain path allows."""
+class OperatorApplicationKind(str, Enum):
+    """The closed application vocabulary one server profile describes."""
 
-    READ = "read"
-    CREATE = "create"
-    EDIT = "edit"
-    DELETE = "delete"
-    EXEC = "exec"
+    WORDPRESS = "wordpress"
+    ODOO = "odoo"
+    GENERIC = "generic"
 
 
-class OperatorUserMode(str, Enum):
-    """The Unix user mode a command needs: read-only, read-write or read-write-delete."""
+class OperatorDatabaseKind(str, Enum):
+    """The closed database vocabulary for the dump helper and the layer-0 account."""
 
-    RO = "ro"
-    RW = "rw"
-    RWD = "rwd"
+    MARIADB = "mariadb"
+    MYSQL = "mysql"
+    POSTGRESQL = "postgresql"
+    NONE = "none"
+
+
+class OperatorDatabase(BaseModel):
+    """The application database: its engine kind and name (``name`` is absent only for ``none``)."""
+
+    kind: OperatorDatabaseKind
+    name: str | None = Field(default=None, pattern=_DATABASE_NAME)
+
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def _validate_database(self) -> "OperatorDatabase":
+        if self.kind == OperatorDatabaseKind.NONE and self.name:
+            raise ValueError(f"{OPERATOR_PROFILE_INVALID_DATABASE}:none_with_name")
+        if self.kind != OperatorDatabaseKind.NONE and not self.name:
+            raise ValueError(
+                f"{OPERATOR_PROFILE_INVALID_DATABASE}:{_enum_value(self.kind)}_without_name"
+            )
+        return self
+
+
+class OperatorLayerConfig(BaseModel):
+    """Resource limits and the entry window for one layer.
+
+    ``cpu_quota`` is a systemd ``CPUQuota`` value (``50%``, ``200%`` or ``infinity``),
+    ``memory_max`` a systemd ``MemoryMax`` value (``512M``, ``1G`` or ``infinity``) and
+    ``tasks_max`` the systemd ``TasksMax`` count. The window defaults/maxima are seconds; a
+    profile may never declare a maximum above the layer ceiling (layers 0/1 at most 2 h, layer 2
+    at most 1 h, layer 3 at most 30 min).
+    """
+
+    layer: OperatorLayerValue
+    cpu_quota: str = Field(..., pattern=_CPU_QUOTA)
+    memory_max: str = Field(..., pattern=_MEMORY_MAX)
+    tasks_max: int = Field(..., ge=1, le=1_000_000)
+    window_default_seconds: int = Field(..., ge=1, le=2 * 60 * 60)
+    window_max_seconds: int = Field(..., ge=1, le=2 * 60 * 60)
+
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def _validate_window(self) -> "OperatorLayerConfig":
+        layer = int(self.layer)
+        ceiling = OPERATOR_LAYER_MAX_WINDOW_SECONDS[layer]
+        if self.window_max_seconds > ceiling:
+            raise ValueError(
+                f"{OPERATOR_PROFILE_INVALID_LAYER_WINDOW}:{layer}:max_exceeds_ceiling"
+            )
+        if self.window_default_seconds > self.window_max_seconds:
+            raise ValueError(
+                f"{OPERATOR_PROFILE_INVALID_LAYER_WINDOW}:{layer}:default_exceeds_max"
+            )
+        return self
+
+
+def _default_layer_config(layer: Any) -> OperatorLayerConfig:
+    resolved = normalize_operator_layer(layer)
+    cpu_quota, memory_max, tasks_max, window_default, window_max = _DEFAULT_LAYER_SPECS[
+        int(resolved)
+    ]
+    return OperatorLayerConfig(
+        layer=resolved,
+        cpu_quota=cpu_quota,
+        memory_max=memory_max,
+        tasks_max=tasks_max,
+        window_default_seconds=window_default,
+        window_max_seconds=window_max,
+    )
 
 
 class OperatorRole(str, Enum):
@@ -367,7 +491,6 @@ class OperatorRole(str, Enum):
     OPEN = "open"
     READ = "read"
     WRITE = "write"
-    DELETE = "delete"
     EXEC = "exec"
     CLOSE = "close"
     ROLLBACK = "rollback"
@@ -375,13 +498,19 @@ class OperatorRole(str, Enum):
     STATUS = "status"
 
 
-class OperatorSmokeCheckKind(str, Enum):
-    """The closed smoke-check vocabulary used by automatic rollback."""
+class OperatorRoleMap(BaseModel):
+    """The fixed consumer's role map. Every value names a declared manifest capability."""
 
-    URL_STATUS = "url_status"
-    LOG_NO_NEW_PATTERN = "log_no_new_pattern"
-    SERVICE_ACTIVE = "service_active"
-    EXTERNAL_LOG_TAIL = "external_log_tail"
+    open: str = Field(..., pattern=_CAPABILITY_ID)
+    read: str = Field(..., pattern=_CAPABILITY_ID)
+    write: str = Field(..., pattern=_CAPABILITY_ID)
+    exec: str = Field(..., pattern=_CAPABILITY_ID)
+    close: str = Field(..., pattern=_CAPABILITY_ID)
+    rollback: str = Field(..., pattern=_CAPABILITY_ID)
+    reconcile: str = Field(..., pattern=_CAPABILITY_ID)
+    status: str = Field(..., pattern=_CAPABILITY_ID)
+
+    model_config = {"extra": "forbid"}
 
 
 class OperatorSettingsSlot(str, Enum):
@@ -392,336 +521,13 @@ class OperatorSettingsSlot(str, Enum):
     valid shape so the manifest can be validated before it is installed.
     """
 
-    DOMAIN_ROOT = "domain_root"
-    OWNER = "owner"
-    GROUP = "group"
+    APPLICATION_ROOT = "application_root"
+    APPLICATION_USER = "application_user"
+    APPLICATION_GROUP = "application_group"
     SITE_URLS = "site_urls"
     SERVICE = "service"
-    EXTERNAL_LOG = "external_log"
-
-
-
-class OperatorPlaceholderType(str, Enum):
-    """Typed command placeholders. A value is rendered as one argv element, never through a shell."""
-
-    DOMAIN_ROOT = "domain_root"
-    DOMAIN_PATH = "domain_path"
-    TEXT = "text"
-    IDENTIFIER = "identifier"
-    GIT_REF = "git_ref"
-    COMMIT_SHA = "commit_sha"
-    INTEGER = "integer"
-
-
-class OperatorDomainPath(BaseModel):
-    """One declared path, the closed operations it allows and its onboarding sticky rule."""
-
-    path: str
-    operations: list[OperatorPathOperation] = Field(..., min_length=1)
-    #: The onboarding script applies the sticky bit so ``-rw`` may delete only its own files.
-    sticky: bool = False
-    #: ``path`` is the literal ``/`` marker and means ``domain_root`` itself, not the filesystem
-    #: root. It exists so a settings-bound profile can declare "the whole configured domain"
-    #: without a traversal token such as ``.``.
-    root: bool = False
-
-    model_config = {"extra": "forbid"}
-
-    @field_validator("path")
-    @classmethod
-    def _validate_path(cls, value: str) -> str:
-        return _profile_path(value)
-
-    @model_validator(mode="after")
-    def _validate_operations(self) -> "OperatorDomainPath":
-        if self.root and self.path != "/":
-            raise ValueError(f"{OPERATOR_PROFILE_ROOT_PATH_INVALID}:{self.path}")
-        if not self.root and self.path == "/":
-            raise ValueError(f"{OPERATOR_PROFILE_ROOT_PATH_INVALID}:{self.path}")
-        values = [_enum_value(item) for item in self.operations]
-        if len(values) != len(set(values)):
-            raise ValueError(
-                f"{OPERATOR_PROFILE_DUPLICATE_OPERATION}:"
-                + ",".join(sorted({item for item in values if values.count(item) > 1}))
-            )
-        return self
-
-
-class OperatorOnboarding(BaseModel):
-    """Owner and group the onboarding script applies to the domain.
-
-    Per-path sticky rules live in :class:`OperatorDomainPath`; this object only declares the Unix
-    owner and group. The Host stores opaque account refs and never builds a user name.
-    """
-
-    owner: str = Field(..., pattern=_UNIX_NAME)
-    group: str | None = Field(default=None, pattern=_UNIX_NAME)
-
-    model_config = {"extra": "forbid"}
-
-
-class OperatorCommandPlaceholder(BaseModel):
-    """One typed placeholder a command template may use."""
-
-    name: str = Field(..., pattern=_PLACEHOLDER_NAME)
-    type: OperatorPlaceholderType
-
-    model_config = {"extra": "forbid"}
-
-
-def _scan_template(template: str, command_id: str) -> tuple[list[str], list[str]]:
-    """Return placeholder names and literal fragments; reject any other brace or control char."""
-
-    names: list[str] = []
-    literals: list[str] = []
-    buffer: list[str] = []
-    index = 0
-    while index < len(template):
-        character = template[index]
-        if character == "{":
-            match = _PLACEHOLDER_TOKEN.match(template, index)
-            if match is None:
-                raise ValueError(f"{OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID}:{command_id}")
-            literals.append("".join(buffer))
-            buffer = []
-            names.append(match.group(1))
-            index = match.end()
-        elif character == "}":
-            raise ValueError(f"{OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID}:{command_id}")
-        elif character in _CONTROL_CHARACTERS:
-            raise ValueError(f"{OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID}:{command_id}")
-        else:
-            buffer.append(character)
-            index += 1
-    literals.append("".join(buffer))
-    return names, literals
-
-
-class OperatorCommand(BaseModel):
-    """One exact command the server's sudoers grants.
-
-    ``argv`` is an array, not a shell string. Every dynamic part is a declared typed placeholder;
-    the executable is always a literal. ``mode`` names the Unix user mode the command needs and
-    ``completion_basis`` is the existing completion vocabulary.
-    """
-
-    id: str = Field(..., pattern=_COMMAND_ID)
-    argv: list[str] = Field(..., min_length=1, max_length=64)
-    placeholders: list[OperatorCommandPlaceholder] = Field(default_factory=list)
-    mode: OperatorUserMode
-    completion_basis: CompletionBasis
-
-    model_config = {"extra": "forbid"}
-
-    @field_validator("argv")
-    @classmethod
-    def _validate_argv(cls, value: list[str]) -> list[str]:
-        for item in value:
-            if not isinstance(item, str) or len(item) > 4_096:
-                raise ValueError(
-                    f"{OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID}:argument"
-                )
-        if not value[0]:
-            raise ValueError(f"{OPERATOR_PROFILE_COMMAND_TEMPLATE_INVALID}:executable")
-        return value
-
-    @model_validator(mode="after")
-    def _validate_command(self) -> "OperatorCommand":
-        declared: dict[str, str] = {}
-        for placeholder in self.placeholders:
-            name = placeholder.name
-            if name in declared:
-                raise ValueError(
-                    f"{OPERATOR_PROFILE_COMMAND_DUPLICATE_PLACEHOLDER}:{self.id}:{name}"
-                )
-            declared[name] = _enum_value(placeholder.type)
-
-        used: list[str] = []
-        for index, argument in enumerate(self.argv):
-            names, literals = _scan_template(argument, self.id)
-            bad = sorted(set("".join(literals)) & _SHELL_METACHARACTERS)
-            if bad:
-                raise ValueError(
-                    f"{OPERATOR_PROFILE_COMMAND_SHELL_METACHARACTER}:{self.id}"
-                )
-            if index == 0 and names:
-                raise ValueError(
-                    f"{OPERATOR_PROFILE_COMMAND_FIRST_ARGUMENT_PLACEHOLDER}:{self.id}"
-                )
-            used.extend(names)
-
-        unknown = sorted(set(used) - set(declared))
-        if unknown:
-            raise ValueError(
-                f"{OPERATOR_PROFILE_COMMAND_UNKNOWN_PLACEHOLDER}:{self.id}:{unknown[0]}"
-            )
-        unused = sorted(set(declared) - set(used))
-        if unused:
-            raise ValueError(
-                f"{OPERATOR_PROFILE_COMMAND_UNUSED_PLACEHOLDER}:{self.id}:{unused[0]}"
-            )
-
-        if self.mode == OperatorUserMode.RO and self.completion_basis != "provider_outcome":
-            raise ValueError(
-                f"{OPERATOR_PROFILE_COMMAND_COMPLETION_BASIS}:{self.id}:ro requires provider_outcome"
-            )
-        if self.mode != OperatorUserMode.RO and self.completion_basis == "prepared_action":
-            raise ValueError(
-                f"{OPERATOR_PROFILE_COMMAND_COMPLETION_BASIS}:{self.id}:"
-                "a command executes, it is not a prepared action"
-            )
-        return self
-
-
-def _render_placeholder_value(
-    placeholder_type: OperatorPlaceholderType | str,
-    value: Any,
-    *,
-    domain_root: str | None,
-    command_id: str,
-    name: str,
-) -> str:
-    placeholder_type = str(getattr(placeholder_type, "value", placeholder_type))
-    text = "" if value is None else str(value)
-    if placeholder_type == OperatorPlaceholderType.DOMAIN_ROOT.value:
-        if domain_root is None:
-            raise OperatorCommandError(
-                OPERATOR_COMMAND_MISSING_VALUE, command_id, f"{name}:domain_root"
-            )
-        root = _normalize_domain_root(domain_root)
-        if text and text != root:
-            raise OperatorCommandError(
-                OPERATOR_COMMAND_INVALID_VALUE, command_id, f"{name}:domain_root"
-            )
-        return root
-    if placeholder_type == OperatorPlaceholderType.DOMAIN_PATH.value:
-        if domain_root is None:
-            raise OperatorCommandError(
-                OPERATOR_COMMAND_MISSING_VALUE, command_id, f"{name}:domain_root"
-            )
-        try:
-            return str(operator_absolute_path(domain_root, text))
-        except OperatorPathError as exc:
-            raise OperatorCommandError(
-                OPERATOR_COMMAND_INVALID_VALUE, command_id, f"{name}:{exc.code}"
-            ) from exc
-    if not text:
-        raise OperatorCommandError(OPERATOR_COMMAND_MISSING_VALUE, command_id, name)
-    if placeholder_type == OperatorPlaceholderType.TEXT.value:
-        if len(text) > 4_096 or any(character in _CONTROL_CHARACTERS for character in text):
-            raise OperatorCommandError(OPERATOR_COMMAND_INVALID_VALUE, command_id, name)
-        return text
-    if placeholder_type == OperatorPlaceholderType.IDENTIFIER.value:
-        if not _IDENTIFIER_RE.fullmatch(text):
-            raise OperatorCommandError(OPERATOR_COMMAND_INVALID_VALUE, command_id, name)
-        return text
-    if placeholder_type == OperatorPlaceholderType.GIT_REF.value:
-        if (
-            not _GIT_REF_RE.fullmatch(text)
-            or text.startswith("-")
-            or ".." in text
-            or "@{" in text
-        ):
-            raise OperatorCommandError(OPERATOR_COMMAND_INVALID_VALUE, command_id, name)
-        return text
-    if placeholder_type == OperatorPlaceholderType.COMMIT_SHA.value:
-        if not _SHA_RE.fullmatch(text):
-            raise OperatorCommandError(OPERATOR_COMMAND_INVALID_VALUE, command_id, name)
-        return text
-    if placeholder_type == OperatorPlaceholderType.INTEGER.value:
-        if not _NUMBER_RE.fullmatch(text):
-            raise OperatorCommandError(OPERATOR_COMMAND_INVALID_VALUE, command_id, name)
-        return text
-    raise OperatorCommandError(OPERATOR_COMMAND_INVALID_VALUE, command_id, name)
-
-
-def render_operator_argv(
-    command: OperatorCommand | Mapping[str, Any],
-    values: Mapping[str, Any] | None = None,
-    *,
-    domain_root: str | None = None,
-) -> list[str]:
-    """Render one validated command to exact argv with typed placeholders.
-
-    ``domain_root`` fills ``domain_root`` placeholders and bounds every ``domain_path`` value. Every
-    other placeholder must be supplied in ``values``. Unknown values, missing values and values that
-    do not match their declared type raise :class:`OperatorCommandError`; error messages name the
-    command and placeholder, never the value.
-    """
-
-    if not isinstance(command, OperatorCommand):
-        command = OperatorCommand.model_validate(command)
-    supplied = dict(values or {})
-    declared = {item.name: _enum_value(item.type) for item in command.placeholders}
-    unknown = sorted(set(supplied) - set(declared))
-    if unknown:
-        raise OperatorCommandError(OPERATOR_COMMAND_UNKNOWN_VALUE, command.id, unknown[0])
-
-    rendered: list[str] = []
-    for argument in command.argv:
-        def replace(match: re.Match[str]) -> str:
-            name = match.group(1)
-            placeholder_type = declared[name]
-            if name not in supplied:
-                if str(placeholder_type) != OperatorPlaceholderType.DOMAIN_ROOT.value:
-                    raise OperatorCommandError(
-                        OPERATOR_COMMAND_MISSING_VALUE, command.id, name
-                    )
-                value: Any = None
-            else:
-                value = supplied[name]
-            return _render_placeholder_value(
-                placeholder_type,
-                value,
-                domain_root=domain_root,
-                command_id=command.id,
-                name=name,
-            )
-
-        rendered.append(_PLACEHOLDER_TOKEN.sub(replace, argument))
-    return rendered
-
-
-class OperatorGitSpec(BaseModel):
-    """The git baseline recorded at open and the paths the entry never commits."""
-
-    baseline: str = "HEAD"
-    excludes: list[str] = Field(default_factory=list)
-
-    model_config = {"extra": "forbid"}
-
-    @field_validator("baseline")
-    @classmethod
-    def _validate_baseline(cls, value: str) -> str:
-        if (
-            not _GIT_REF_RE.fullmatch(value)
-            or value.startswith("-")
-            or ".." in value
-            or "@{" in value
-        ):
-            raise ValueError("git baseline must be a safe git ref")
-        return value
-
-    @field_validator("excludes")
-    @classmethod
-    def _validate_excludes(cls, value: list[str]) -> list[str]:
-        return [_profile_path(item) for item in value]
-
-
-class OperatorRoleMap(BaseModel):
-    """The fixed consumer's role map. Every value names a declared manifest capability."""
-
-    open: str = Field(..., pattern=_CAPABILITY_ID)
-    read: str = Field(..., pattern=_CAPABILITY_ID)
-    write: str = Field(..., pattern=_CAPABILITY_ID)
-    delete: str = Field(..., pattern=_CAPABILITY_ID)
-    exec: str = Field(..., pattern=_CAPABILITY_ID)
-    close: str = Field(..., pattern=_CAPABILITY_ID)
-    rollback: str = Field(..., pattern=_CAPABILITY_ID)
-    reconcile: str = Field(..., pattern=_CAPABILITY_ID)
-    status: str = Field(..., pattern=_CAPABILITY_ID)
-
-    model_config = {"extra": "forbid"}
+    LOG_PATH = "log_path"
+    DATABASE_NAME = "database_name"
 
 
 class OperatorUrlStatusCheck(BaseModel):
@@ -757,7 +563,11 @@ class OperatorUrlStatusCheck(BaseModel):
 
 
 class OperatorLogNoNewPatternCheck(BaseModel):
-    """A log file that must show no new match of ``pattern`` since the baseline."""
+    """A log file that must show no new match of ``pattern`` since the baseline.
+
+    ``path`` may be relative to the application root or an absolute path anywhere the layer user
+    (or its group) can read; the layer, not the profile, decides whether the read succeeds.
+    """
 
     id: str = Field(..., pattern=_SMOKE_ID)
     kind: Literal["log_no_new_pattern"]
@@ -786,44 +596,9 @@ class OperatorServiceActiveCheck(BaseModel):
 
     id: str = Field(..., pattern=_SMOKE_ID)
     kind: Literal["service_active"]
-    service: str = Field(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}$")
+    service: str = Field(..., pattern=_SERVICE_NAME)
 
     model_config = {"extra": "forbid"}
-
-
-class OperatorExternalLogTailCheck(BaseModel):
-    """A log outside the domain, read only through one fixed, argument-free helper.
-
-    The helper is a declared command with no placeholders. It hard-codes the exact file and the
-    fixed tail window at onboarding time; the plugin cannot ask it for another file or an offset.
-    Baseline comparison happens in the plugin from the helper's size and tail.
-    """
-
-    id: str = Field(..., pattern=_SMOKE_ID)
-    kind: Literal["external_log_tail"]
-    path: str
-    pattern: str
-    helper_command: str = Field(..., pattern=_COMMAND_ID)
-    window_bytes: int = Field(default=1_048_576, ge=1_024, le=16_777_216)
-
-    model_config = {"extra": "forbid"}
-
-    @field_validator("path")
-    @classmethod
-    def _validate_path(cls, value: str) -> str:
-        absolute, parts = _path_parts(value)
-        if not absolute or not parts:
-            raise ValueError(f"{OPERATOR_PROFILE_PATH_MALFORMED}:{value}")
-        return _join_path(True, parts)
-
-    @field_validator("pattern")
-    @classmethod
-    def _validate_pattern(cls, value: str) -> str:
-        if not value.strip() or len(value) > 500:
-            raise ValueError("smoke check pattern must contain from 1 to 500 characters")
-        if any(character in _CONTROL_CHARACTERS for character in value):
-            raise ValueError("smoke check pattern must not contain control characters")
-        return value
 
 
 #: Typed smoke checks, discriminated by ``kind``.
@@ -832,17 +607,18 @@ OperatorSmokeCheck = Annotated[
         OperatorUrlStatusCheck,
         OperatorLogNoNewPatternCheck,
         OperatorServiceActiveCheck,
-        OperatorExternalLogTailCheck,
     ],
     Field(discriminator="kind"),
 ]
 
 
 class OperatorProfile(BaseModel):
-    """One declared server domain in a plugin manifest.
+    """One declared server in a plugin manifest (ADR-0022 §6).
 
-    The profile is the ceiling the store grant is approved against. It declares paths and closed
-    operations, exact commands, smoke checks, git handling, the claims directory and the role map.
+    The profile is the ceiling the store grant is approved against. It declares the application,
+    its root and git-excluded bulk paths, the database, the layer-2 services, smoke checks,
+    per-layer resource limits and windows, and the supported layers. It declares **no** paths an
+    entry may touch and **no** commands it may run: the layer's UNIX identity is the permission.
     The Host stores :meth:`fingerprint`; a profile change makes the grant stale until re-approved.
     """
 
@@ -850,20 +626,28 @@ class OperatorProfile(BaseModel):
     #: Business domain of the changes (a known root or a provider subdomain).
     domain_ref: str
     transports: list[OperatorTransport] = Field(..., min_length=1)
-    #: Absolute POSIX path that bounds every declared path and runtime path value.
-    domain_root: str
+    application_kind: OperatorApplicationKind
+    #: UNIX user the application runs as (``www-data`` for WordPress, ``odoo`` for Odoo).
+    application_user: str = Field(..., pattern=_UNIX_NAME)
+    #: UNIX group the application owns its tree with.
+    application_group: str = Field(..., pattern=_UNIX_NAME)
+    #: Absolute POSIX path of the application root; the git worktree and the layer ACLs anchor here.
+    application_root: str
     #: Store values the installed profile declares as owner-edited settings. The declared values
     #: above/below remain shape templates; ``bind_operator_profile`` fills them from settings.
     settings_slots: list[OperatorSettingsSlot] = Field(default_factory=list)
-    domain_paths: list[OperatorDomainPath] = Field(..., min_length=1)
-    #: Caches and temporaries where ``-rw`` may delete freely; each must be inside a domain path.
-    disposable_paths: list[str] = Field(default_factory=list)
-    onboarding: OperatorOnboarding
-    commands: list[OperatorCommand] = Field(default_factory=list)
+    #: Paths inside the application tree excluded from git (uploads, caches): relative to
+    #: ``application_root`` once validated.
+    bulk_paths: list[str] = Field(default_factory=list, max_length=64)
+    database: OperatorDatabase
+    #: Services whose configuration layer 2 owns and may validate/reload (layer 2 only).
+    layer2_services: list[str] = Field(default_factory=list, max_length=32)
     smoke_checks: list[OperatorSmokeCheck] = Field(default_factory=list)
-    git: OperatorGitSpec
-    #: Per-file atomic claims live here; it must be inside the domain and excluded from git.
-    claims_dir: str = ".nutria/claims"
+    #: The layers this profile supports, e.g. ``[0, 1]`` while layers 2/3 are not yet onboarded.
+    supported_layers: list[OperatorLayerValue] = Field(..., min_length=1, max_length=4)
+    #: Per-layer resource limits and windows; a supported layer without an entry uses the SDK
+    #: defaults (see :meth:`layer_config`).
+    layer_configs: list[OperatorLayerConfig] = Field(default_factory=list, max_length=4)
     roles: OperatorRoleMap
 
     model_config = {"extra": "forbid"}
@@ -875,20 +659,22 @@ class OperatorProfile(BaseModel):
             raise ValueError(f"{OPERATOR_PROFILE_INVALID_DOMAIN_REF}:{value}")
         return value
 
-    @field_validator("domain_root")
+    @field_validator("application_root")
     @classmethod
-    def _validate_domain_root(cls, value: str) -> str:
-        return _profile_domain_root(value)
+    def _validate_application_root(cls, value: str) -> str:
+        return _profile_application_root(value)
 
-    @field_validator("disposable_paths")
+    @field_validator("bulk_paths")
     @classmethod
-    def _validate_disposable_paths(cls, value: list[str]) -> list[str]:
+    def _validate_bulk_paths(cls, value: list[str]) -> list[str]:
+        # Shape only here; containment against application_root is a cross-field check below
+        # because a settings slot can replace the root after validation of this field.
         return [_profile_path(item) for item in value]
 
-    @field_validator("claims_dir")
+    @field_validator("layer2_services")
     @classmethod
-    def _validate_claims_dir(cls, value: str) -> str:
-        return _profile_path(value)
+    def _validate_services(cls, value: list[str]) -> list[str]:
+        return [str(item).strip() for item in value]
 
     @model_validator(mode="after")
     def _validate_profile(self) -> "OperatorProfile":
@@ -908,22 +694,22 @@ class OperatorProfile(BaseModel):
             f"{OPERATOR_PROFILE_DUPLICATE_SETTINGS_SLOT}:{item}" for item in duplicates
         )
 
-        path_names = [item.path for item in self.domain_paths]
-        duplicates = sorted({item for item in path_names if path_names.count(item) > 1})
-        violations.extend(f"{OPERATOR_PROFILE_DUPLICATE_PATH}:{item}" for item in duplicates)
+        layers = [int(item) for item in self.supported_layers]
+        duplicates = sorted({item for item in layers if layers.count(item) > 1})
+        violations.extend(f"{OPERATOR_PROFILE_DUPLICATE_LAYER}:{item}" for item in duplicates)
 
-        disposable_names = list(self.disposable_paths)
-        duplicates = sorted(
-            {item for item in disposable_names if disposable_names.count(item) > 1}
-        )
+        configured = [int(item.layer) for item in self.layer_configs]
+        duplicates = sorted({item for item in configured if configured.count(item) > 1})
         violations.extend(
-            f"{OPERATOR_PROFILE_DUPLICATE_DISPOSABLE_PATH}:{item}" for item in duplicates
+            f"{OPERATOR_PROFILE_DUPLICATE_LAYER_CONFIG}:{item}" for item in duplicates
         )
+        for layer in sorted(set(configured) - set(layers)):
+            violations.append(f"{OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED}:{layer}")
 
-        command_ids = [item.id for item in self.commands]
-        duplicates = sorted({item for item in command_ids if command_ids.count(item) > 1})
+        services = list(self.layer2_services)
+        duplicates = sorted({item for item in services if services.count(item) > 1})
         violations.extend(
-            f"{OPERATOR_PROFILE_DUPLICATE_COMMAND_ID}:{item}" for item in duplicates
+            f"{OPERATOR_PROFILE_DUPLICATE_LAYER2_SERVICE}:{item}" for item in duplicates
         )
 
         smoke_ids = [item.id for item in self.smoke_checks]
@@ -932,103 +718,20 @@ class OperatorProfile(BaseModel):
             f"{OPERATOR_PROFILE_DUPLICATE_SMOKE_CHECK_ID}:{item}" for item in duplicates
         )
 
-        absolute_paths: dict[str, PurePosixPath] = {}
-        for item in self.domain_paths:
+        normalized_bulk: list[str] = []
+        for item in self.bulk_paths:
             try:
-                absolute_paths[item.path] = operator_declared_path(self.domain_root, item)
-            except OperatorPathError as exc:
-                code = _PROFILE_PATH_CODES.get(exc.code, OPERATOR_PROFILE_PATH_MALFORMED)
-                violations.append(f"{code}:{exc.path}")
-
-        excludes: list[PurePosixPath] = []
-        for item in self.git.excludes:
-            try:
-                excludes.append(operator_absolute_path(self.domain_root, item))
-            except OperatorPathError as exc:
-                code = _PROFILE_PATH_CODES.get(exc.code, OPERATOR_PROFILE_PATH_MALFORMED)
-                violations.append(
-                    f"{OPERATOR_PROFILE_GIT_EXCLUDE_OUTSIDE_DOMAIN}:{exc.path}"
-                    if code == OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN
-                    else f"{code}:{exc.path}"
-                )
-
-        root = PurePosixPath(_normalize_domain_root(self.domain_root))
-        for domain_path in absolute_paths.values():
-            for exclude in excludes:
-                if exclude == domain_path or exclude in domain_path.parents:
-                    violations.append(
-                        f"{OPERATOR_PROFILE_GIT_EXCLUDE_COVERS_DOMAIN_PATH}:"
-                        f"{exclude.relative_to(root).as_posix()}"
-                    )
-
-        try:
-            claims = operator_absolute_path(self.domain_root, self.claims_dir)
-        except OperatorPathError as exc:
-            claims = None
-            violations.append(
-                f"{OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN}:{exc.path}"
-            )
-        if claims is not None:
-            if claims == root:
-                violations.append(
-                    f"{OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN}:{self.claims_dir}"
-                )
-            elif not any(
-                exclude == claims or exclude in claims.parents for exclude in excludes
-            ):
-                violations.append(
-                    f"{OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED}:{self.claims_dir}"
-                )
-
-        for item in self.disposable_paths:
-            try:
-                disposable = operator_absolute_path(self.domain_root, item)
-            except OperatorPathError as exc:
-                code = _PROFILE_PATH_CODES.get(exc.code, OPERATOR_PROFILE_PATH_MALFORMED)
-                violations.append(f"{code}:{exc.path}")
-                continue
-            inside = any(
-                disposable != domain_path and domain_path in disposable.parents
-                for domain_path in absolute_paths.values()
-            )
-            if not inside:
-                violations.append(
-                    f"{OPERATOR_PROFILE_DISPOSABLE_NOT_IN_DOMAIN}:{item}"
-                )
-            if claims is not None and (
-                disposable in claims.parents
-                or claims == disposable
-                or claims in disposable.parents
-            ):
-                violations.append(
-                    f"{OPERATOR_PROFILE_DISPOSABLE_OVERLAPS_CLAIMS}:{item}"
-                )
-
-        for check in self.smoke_checks:
-            if isinstance(check, OperatorLogNoNewPatternCheck):
-                try:
-                    operator_absolute_path(self.domain_root, check.path)
-                except OperatorPathError as exc:
-                    violations.append(
-                        f"{OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN}:{exc.path}"
-                    )
-            elif isinstance(check, OperatorExternalLogTailCheck):
-                if operator_path_within(self.domain_root, check.path):
-                    violations.append(
-                        f"{OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN}:{check.path}"
-                    )
-                helper = next(
-                    (item for item in self.commands if item.id == check.helper_command),
-                    None,
-                )
-                if (
-                    helper is None
-                    or helper.placeholders
-                    or str(helper.mode.value) != OperatorUserMode.RO.value
-                ):
-                    violations.append(
-                        f"{OPERATOR_PROFILE_EXTERNAL_LOG_HELPER}:{check.helper_command}"
-                    )
+                normalized_bulk.append(_profile_bulk_path(self.application_root, item))
+            except ValueError as exc:
+                violations.append(str(exc))
+        duplicates = sorted(
+            {item for item in normalized_bulk if normalized_bulk.count(item) > 1}
+        )
+        violations.extend(
+            f"{OPERATOR_PROFILE_DUPLICATE_BULK_PATH}:{item}" for item in duplicates
+        )
+        if not violations:
+            self.bulk_paths = normalized_bulk
 
         declared_slots = {str(item) for item in settings_slots}
         if "site_urls" in declared_slots and not any(
@@ -1039,20 +742,35 @@ class OperatorProfile(BaseModel):
             isinstance(item, OperatorServiceActiveCheck) for item in self.smoke_checks
         ):
             violations.append(f"{OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED}:service")
-
-        if not self.commands and any(
-            OperatorPathOperation.EXEC in item.operations for item in self.domain_paths
+        # ``log_path`` is deliberately not required here: binding it to ``None`` is the
+        # documented way to disable the log check for a store without that log.
+        if (
+            "database_name" in declared_slots
+            and _enum_value(self.database.kind) == OperatorDatabaseKind.NONE.value
         ):
-            violations.append(OPERATOR_PROFILE_EXEC_WITHOUT_COMMANDS)
+            violations.append(f"{OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED}:database_name")
 
         if violations:
             raise ValueError("; ".join(dict.fromkeys(violations)))
         return self
 
-    def sticky_paths(self) -> list[str]:
-        """The declared paths where the onboarding script applies the sticky bit."""
+    def supports_layer(self, layer: Any) -> bool:
+        """Whether this profile supports ``layer`` (int, numeric string or layer name)."""
 
-        return [item.path for item in self.domain_paths if item.sticky]
+        try:
+            resolved = normalize_operator_layer(layer)
+        except ValueError:
+            return False
+        return int(resolved) in {int(item) for item in self.supported_layers}
+
+    def layer_config(self, layer: Any) -> OperatorLayerConfig:
+        """The declared limits/window for ``layer``, or the SDK default when none is declared."""
+
+        resolved = normalize_operator_layer(layer)
+        for item in self.layer_configs:
+            if int(item.layer) == int(resolved):
+                return item
+        return _default_layer_config(resolved)
 
     def fingerprint(self) -> str:
         """Stable SHA-256 of the declared profile, used by the Host's grant comparison."""
@@ -1222,10 +940,10 @@ def _settings_text(settings: Mapping[str, Any], slot: str) -> str:
     return text
 
 
-def _settings_domain_root(settings: Mapping[str, Any]) -> str:
-    slot = OperatorSettingsSlot.DOMAIN_ROOT.value
+def _settings_application_root(settings: Mapping[str, Any]) -> str:
+    slot = OperatorSettingsSlot.APPLICATION_ROOT.value
     try:
-        return _normalize_domain_root(_settings_text(settings, slot))
+        return _normalize_application_root(_settings_text(settings, slot))
     except OperatorPathError as exc:
         raise _binding_error(slot) from exc
 
@@ -1233,6 +951,14 @@ def _settings_domain_root(settings: Mapping[str, Any]) -> str:
 def _settings_unix_name(settings: Mapping[str, Any], slot: str) -> str:
     text = _settings_text(settings, slot)
     if not re.fullmatch(_UNIX_NAME, text):
+        raise _binding_error(slot)
+    return text
+
+
+def _settings_database_name(settings: Mapping[str, Any]) -> str:
+    slot = OperatorSettingsSlot.DATABASE_NAME.value
+    text = _settings_text(settings, slot)
+    if not re.fullmatch(_DATABASE_NAME, text):
         raise _binding_error(slot)
     return text
 
@@ -1273,13 +999,13 @@ def _settings_site_urls(settings: Mapping[str, Any]) -> list[str]:
 def _settings_service(settings: Mapping[str, Any]) -> str:
     slot = OperatorSettingsSlot.SERVICE.value
     text = _settings_text(settings, slot)
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}", text):
+    if not re.fullmatch(_SERVICE_NAME, text):
         raise _binding_error(slot)
     return text
 
 
-def _settings_external_log(settings: Mapping[str, Any]) -> str | None:
-    slot = OperatorSettingsSlot.EXTERNAL_LOG.value
+def _settings_log_path(settings: Mapping[str, Any]) -> str | None:
+    slot = OperatorSettingsSlot.LOG_PATH.value
     if slot not in settings:
         raise _binding_error(slot, missing=True)
     value = settings.get(slot)
@@ -1291,11 +1017,8 @@ def _settings_external_log(settings: Mapping[str, Any]) -> str | None:
     if not text:
         return None
     try:
-        absolute, parts = _path_parts(text)
-        if not absolute or not parts:
-            raise OperatorPathError(OPERATOR_PATH_MALFORMED, text)
-        return _join_path(True, parts)
-    except OperatorPathError as exc:
+        return _profile_path(text)
+    except ValueError as exc:
         raise _binding_error(slot) from exc
 
 
@@ -1324,9 +1047,10 @@ def bind_operator_profile(
     The manifest stays a shape template; this is the single SDK boundary that turns it into a
     runtime profile. ``settings`` carries the declared slot names:
 
-    ``domain_root`` (absolute path), ``owner``/``group`` (UNIX names), ``site_urls`` (1-20 absolute
-    http(s) URLs), ``service`` (systemd unit) and ``external_log`` (absolute file outside the domain,
-    or ``None`` to disable the external-log check).
+    ``application_root`` (absolute path), ``application_user``/``application_group`` (UNIX names),
+    ``database_name``, ``site_urls`` (1-20 absolute http(s) URLs), ``service`` (systemd unit) and
+    ``log_path`` (a log path relative to the root or absolute, or ``None`` to disable the
+    log smoke check).
 
     Every bound result is validated by :class:`OperatorProfile`; no caller may bypass a validator.
     A missing or malformed slot raises :class:`OperatorProfileBindingError` with stable codes.
@@ -1350,16 +1074,23 @@ def bind_operator_profile(
         raise OperatorProfileBindingError([OPERATOR_PROFILE_BINDING_INVALID])
 
     data = model.model_dump(mode="json")
-    if OperatorSettingsSlot.DOMAIN_ROOT.value in slots:
-        data["domain_root"] = _settings_domain_root(settings)
-    if OperatorSettingsSlot.OWNER.value in slots:
-        data.setdefault("onboarding", {})["owner"] = _settings_unix_name(
-            settings, OperatorSettingsSlot.OWNER.value
+    if OperatorSettingsSlot.APPLICATION_ROOT.value in slots:
+        data["application_root"] = _settings_application_root(settings)
+    if OperatorSettingsSlot.APPLICATION_USER.value in slots:
+        data["application_user"] = _settings_unix_name(
+            settings, OperatorSettingsSlot.APPLICATION_USER.value
         )
-    if OperatorSettingsSlot.GROUP.value in slots:
-        data.setdefault("onboarding", {})["group"] = _settings_unix_name(
-            settings, OperatorSettingsSlot.GROUP.value
+    if OperatorSettingsSlot.APPLICATION_GROUP.value in slots:
+        data["application_group"] = _settings_unix_name(
+            settings, OperatorSettingsSlot.APPLICATION_GROUP.value
         )
+    if OperatorSettingsSlot.DATABASE_NAME.value in slots:
+        if _enum_value(model.database.kind) == OperatorDatabaseKind.NONE.value:
+            raise _binding_error(OperatorSettingsSlot.DATABASE_NAME.value)
+        data["database"] = {
+            **dict(data.get("database") or {}),
+            "name": _settings_database_name(settings),
+        }
 
     checks: list[dict[str, Any]] = list(data.get("smoke_checks") or ())
     if OperatorSettingsSlot.SITE_URLS.value in slots:
@@ -1389,16 +1120,16 @@ def bind_operator_profile(
             if item.get("kind") == "service_active":
                 item["service"] = service
 
-    if OperatorSettingsSlot.EXTERNAL_LOG.value in slots:
-        external_log = _settings_external_log(settings)
-        if external_log is None:
+    if OperatorSettingsSlot.LOG_PATH.value in slots:
+        log_path = _settings_log_path(settings)
+        if log_path is None:
             checks = [
-                item for item in checks if item.get("kind") != "external_log_tail"
+                item for item in checks if item.get("kind") != "log_no_new_pattern"
             ]
         else:
             for item in checks:
-                if item.get("kind") == "external_log_tail":
-                    item["path"] = external_log
+                if item.get("kind") == "log_no_new_pattern":
+                    item["path"] = log_path
 
     data["smoke_checks"] = checks
     try:
@@ -1410,14 +1141,9 @@ def bind_operator_profile(
 
 
 def _canonical_profile_payload(profile: OperatorProfile) -> dict[str, Any]:
-    """Profile dump that keeps 0.12.0 fingerprints for profiles without the new defaults."""
-
     data = profile.model_dump(mode="json", exclude_none=True)
     if not data.get("settings_slots"):
         data.pop("settings_slots", None)
-    for item in data.get("domain_paths") or ():
-        if item.get("root") is False:
-            item.pop("root", None)
     return data
 
 
@@ -1426,14 +1152,16 @@ def _structural_payload(profile: OperatorProfile) -> dict[str, Any]:
     slots = {_enum_value(item) for item in profile.settings_slots}
     if not slots:
         return data
-    if OperatorSettingsSlot.DOMAIN_ROOT.value in slots:
-        data["domain_root"] = f"/{_SETTINGS_MARKER}/domain_root"
-    onboarding = data.get("onboarding") or {}
-    if OperatorSettingsSlot.OWNER.value in slots:
-        onboarding["owner"] = f"{_SETTINGS_MARKER}_owner"
-    if OperatorSettingsSlot.GROUP.value in slots:
-        onboarding["group"] = f"{_SETTINGS_MARKER}_group"
-    data["onboarding"] = onboarding
+    if OperatorSettingsSlot.APPLICATION_ROOT.value in slots:
+        data["application_root"] = f"/{_SETTINGS_MARKER}/application_root"
+    if OperatorSettingsSlot.APPLICATION_USER.value in slots:
+        data["application_user"] = f"{_SETTINGS_MARKER}_application_user"
+    if OperatorSettingsSlot.APPLICATION_GROUP.value in slots:
+        data["application_group"] = f"{_SETTINGS_MARKER}_application_group"
+    if OperatorSettingsSlot.DATABASE_NAME.value in slots:
+        database = dict(data.get("database") or {})
+        database["name"] = "nutria_settings_database"
+        data["database"] = database
 
     checks: list[dict[str, Any]] = list(data.get("smoke_checks") or ())
     if OperatorSettingsSlot.SITE_URLS.value in slots:
@@ -1452,10 +1180,10 @@ def _structural_payload(profile: OperatorProfile) -> dict[str, Any]:
         for item in checks:
             if item.get("kind") == "service_active":
                 item["service"] = f"{_SETTINGS_MARKER}_service"
-    if OperatorSettingsSlot.EXTERNAL_LOG.value in slots:
+    if OperatorSettingsSlot.LOG_PATH.value in slots:
         for item in checks:
-            if item.get("kind") == "external_log_tail":
-                item["path"] = f"/{_SETTINGS_MARKER}/external_log"
+            if item.get("kind") == "log_no_new_pattern":
+                item["path"] = f"/{_SETTINGS_MARKER}/log_path"
     data["smoke_checks"] = checks
     return data
 
@@ -1577,9 +1305,12 @@ class SessionFacts(BaseModel):
     """The typed facts one operator entry reports at close or rollback.
 
     ``diff_artifact_ref`` and ``diff_sha256`` travel together; the paths live in the artifact, never
-    in this bounded receipt. ``commit_sha`` and ``previous_commit`` travel together. A rollback
-    entry names the entry whose commit it reverted and its own commit; ``automatic`` says whether the
-    grant's ``auto_rollback`` decided it. ``reconciliation_ref`` mirrors an accepted command.
+    in this bounded receipt. ``commit_sha`` and ``previous_commit`` travel together.
+    ``db_backup_ref`` and ``db_backup_sha256`` travel together and name the consistent database
+    dump taken at open for a layer 1+ entry (ADR-0022 §5); the dump itself stays root-only on the
+    server. A rollback entry names the entry whose commit it reverted and its own commit;
+    ``automatic`` says whether the grant's ``auto_rollback`` decided it. ``reconciliation_ref``
+    mirrors an accepted command.
     """
 
     entry_ref: str
@@ -1588,6 +1319,8 @@ class SessionFacts(BaseModel):
     diff_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     commit_sha: str | None = None
     previous_commit: str | None = None
+    db_backup_ref: str | None = Field(default=None, max_length=512)
+    db_backup_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     claimed_paths: int = Field(default=0, ge=0)
     verification: SessionVerification
     rollback: SessionRollback | None = None
@@ -1623,6 +1356,8 @@ class SessionFacts(BaseModel):
             violations.append(SESSION_FACTS_DIFF_INCOMPLETE)
         if (self.commit_sha is None) != (self.previous_commit is None):
             violations.append(SESSION_FACTS_COMMIT_INCOMPLETE)
+        if (self.db_backup_ref is None) != (self.db_backup_sha256 is None):
+            violations.append(SESSION_FACTS_DB_BACKUP_INCOMPLETE)
         if self.rollback is not None:
             if self.commit_sha is None:
                 violations.append(SESSION_FACTS_ROLLBACK_INCOMPLETE)
@@ -1728,50 +1463,50 @@ def extract_session_facts(payload: Any) -> SessionFacts | None:
 #: Path cases: ``absolute`` is the exact resolved path, or ``violation`` the expected error code.
 OPERATOR_PATH_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
     {
-        "name": "relative_path_inside_the_domain",
-        "domain_root": "/var/www/nutrivip",
+        "name": "relative_path_inside_the_application_root",
+        "application_root": "/var/www/wordpress",
         "path": "wp-content/themes/nutrivip-child",
-        "absolute": "/var/www/nutrivip/wp-content/themes/nutrivip-child",
+        "absolute": "/var/www/wordpress/wp-content/themes/nutrivip-child",
     },
     {
-        "name": "absolute_path_inside_the_domain",
-        "domain_root": "/var/www/nutrivip",
-        "path": "/var/www/nutrivip/wp-content/debug.log",
-        "absolute": "/var/www/nutrivip/wp-content/debug.log",
+        "name": "absolute_path_inside_the_application_root",
+        "application_root": "/var/www/wordpress",
+        "path": "/var/www/wordpress/wp-content/debug.log",
+        "absolute": "/var/www/wordpress/wp-content/debug.log",
     },
     {
         "name": "parent_traversal_is_rejected",
-        "domain_root": "/var/www/nutrivip",
+        "application_root": "/var/www/wordpress",
         "path": "wp-content/themes/../../wp-config.php",
         "violation": OPERATOR_PATH_TRAVERSAL,
     },
     {
-        "name": "absolute_path_outside_the_domain_is_rejected",
-        "domain_root": "/var/www/nutrivip",
+        "name": "absolute_path_outside_the_application_root_is_rejected",
+        "application_root": "/var/www/wordpress",
         "path": "/var/www/another-store/wp-content",
-        "violation": OPERATOR_PATH_OUTSIDE_DOMAIN,
+        "violation": OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT,
     },
     {
-        "name": "sibling_prefix_is_not_the_domain",
-        "domain_root": "/var/www/nutrivip",
-        "path": "/var/www/nutrivip-other/wp-content",
-        "violation": OPERATOR_PATH_OUTSIDE_DOMAIN,
+        "name": "sibling_prefix_is_not_the_application_root",
+        "application_root": "/var/www/wordpress",
+        "path": "/var/www/wordpress-other/wp-content",
+        "violation": OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT,
     },
     {
         "name": "empty_path_is_rejected",
-        "domain_root": "/var/www/nutrivip",
+        "application_root": "/var/www/wordpress",
         "path": "",
         "violation": OPERATOR_PATH_MALFORMED,
     },
     {
         "name": "double_slash_is_rejected",
-        "domain_root": "/var/www/nutrivip",
+        "application_root": "/var/www/wordpress",
         "path": "wp-content//themes",
         "violation": OPERATOR_PATH_MALFORMED,
     },
     {
         "name": "backslash_is_not_a_path_separator",
-        "domain_root": "/var/www/nutrivip",
+        "application_root": "/var/www/wordpress",
         "path": "wp-content\\themes",
         "violation": OPERATOR_PATH_MALFORMED,
     },
@@ -1780,9 +1515,10 @@ OPERATOR_PATH_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
 _OPERATOR_VECTOR_CAPABILITIES: dict[str, Any] = {
     "wp.theme.read": {"requirements": {"audience": ["private_internal", "team_internal"]}},
     "wp.theme.write": {"requirements": {"audience": ["private_internal", "team_internal"]}},
-    "wp.theme.delete": {"requirements": {"audience": ["private_internal", "team_internal"]}},
     "wp.operator.exec": {"requirements": {"audience": ["private_internal", "team_internal"]}},
-    "wp.operator.lifecycle": {
+    "wp.session.open": {"requirements": {"audience": ["private_internal", "team_internal"]}},
+    "wp.session.close": {"requirements": {"audience": ["private_internal", "team_internal"]}},
+    "wp.session.rollback": {
         "requirements": {"audience": ["private_internal", "team_internal"]}
     },
     "wp.operator.status": {
@@ -1793,38 +1529,16 @@ _OPERATOR_VECTOR_CAPABILITIES: dict[str, Any] = {
 
 def _operator_profile_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "id": "wp-child-theme",
+        "id": "wordpress-server",
         "domain_ref": "content.wordpress",
-        "transports": ["ssh"],
-        "domain_root": "/var/www/nutrivip",
-        "domain_paths": [
-            {
-                "path": "wp-content/themes/nutrivip-child",
-                "operations": ["read", "create", "edit", "delete", "exec"],
-                "sticky": True,
-            }
-        ],
-        "disposable_paths": ["wp-content/themes/nutrivip-child/.cache"],
-        "onboarding": {"owner": "www-data", "group": "www-data"},
-        "commands": [
-            {
-                "id": "git-status",
-                "argv": ["git", "-C", "{domain}", "status", "--porcelain"],
-                "placeholders": [{"name": "domain", "type": "domain_root"}],
-                "mode": "ro",
-                "completion_basis": "provider_outcome",
-            },
-            {
-                "id": "git-commit",
-                "argv": ["git", "-C", "{domain}", "commit", "-m", "{message}"],
-                "placeholders": [
-                    {"name": "domain", "type": "domain_root"},
-                    {"name": "message", "type": "text"},
-                ],
-                "mode": "rw",
-                "completion_basis": "confirmed_mutation",
-            },
-        ],
+        "transports": ["ssh", "ssm"],
+        "application_kind": "wordpress",
+        "application_user": "www-data",
+        "application_group": "www-data",
+        "application_root": "/var/www/wordpress",
+        "bulk_paths": ["wp-content/uploads", "wp-content/cache"],
+        "database": {"kind": "mariadb", "name": "wordpress"},
+        "layer2_services": ["nginx", "php8.2-fpm"],
         "smoke_checks": [
             {
                 "id": "home-status",
@@ -1844,16 +1558,32 @@ def _operator_profile_payload(**overrides: Any) -> dict[str, Any]:
                 "service": "php8.2-fpm",
             },
         ],
-        "git": {"baseline": "HEAD", "excludes": [".nutria", ".cache"]},
-        "claims_dir": ".nutria/claims",
+        "supported_layers": [0, 1],
+        "layer_configs": [
+            {
+                "layer": 0,
+                "cpu_quota": "50%",
+                "memory_max": "512M",
+                "tasks_max": 128,
+                "window_default_seconds": 1800,
+                "window_max_seconds": 7200,
+            },
+            {
+                "layer": 1,
+                "cpu_quota": "100%",
+                "memory_max": "1G",
+                "tasks_max": 512,
+                "window_default_seconds": 3600,
+                "window_max_seconds": 7200,
+            },
+        ],
         "roles": {
-            "open": "wp.operator.lifecycle",
+            "open": "wp.session.open",
             "read": "wp.theme.read",
             "write": "wp.theme.write",
-            "delete": "wp.theme.delete",
             "exec": "wp.operator.exec",
-            "close": "wp.operator.lifecycle",
-            "rollback": "wp.operator.lifecycle",
+            "close": "wp.session.close",
+            "rollback": "wp.session.rollback",
             "reconcile": "wp.operator.status",
             "status": "wp.operator.status",
         },
@@ -1862,180 +1592,127 @@ def _operator_profile_payload(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
-def _with_commands(
-    *commands: dict[str, Any],
-) -> list[dict[str, Any]]:
-    return list(commands)
-
-
 #: Profile cases: ``violations`` is the exact result of :func:`check_operator_profile`.
 OPERATOR_PROFILE_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
     {
-        "name": "valid_child_theme_profile",
+        "name": "valid_wordpress_server_profile",
         "profile": _operator_profile_payload(),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
         "violations": [],
     },
     {
-        "name": "duplicate_command_ids_are_rejected",
+        "name": "valid_profile_with_layer_names_and_no_layer_configs",
         "profile": _operator_profile_payload(
-            commands=_with_commands(
-                _operator_profile_payload()["commands"][0],
-                _operator_profile_payload()["commands"][0],
-            )
+            supported_layers=["observe", "work"], layer_configs=[]
         ),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_DUPLICATE_COMMAND_ID:git-status"],
+        "violations": [],
     },
     {
-        "name": "shell_metacharacters_in_templates_are_rejected",
-        "profile": _operator_profile_payload(
-            commands=[
-                {
-                    "id": "bad-command",
-                    "argv": ["git", "-C", "{domain}", "status", ";", "rm", "-rf"],
-                    "placeholders": [{"name": "domain", "type": "domain_root"}],
-                    "mode": "ro",
-                    "completion_basis": "provider_outcome",
-                }
-            ]
-        ),
+        "name": "duplicate_layers_are_rejected",
+        "profile": _operator_profile_payload(supported_layers=[0, 0, 1]),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_COMMAND_SHELL_METACHARACTER:bad-command"],
+        "violations": ["OPERATOR_PROFILE_DUPLICATE_LAYER:0"],
     },
     {
-        "name": "unknown_placeholders_are_rejected",
+        "name": "a_window_above_the_layer_ceiling_is_rejected",
         "profile": _operator_profile_payload(
-            commands=[
+            supported_layers=[0, 3],
+            layer_configs=[
                 {
-                    "id": "unknown-placeholder",
-                    "argv": ["git", "-C", "{domain}", "status", "{unknown}"],
-                    "placeholders": [{"name": "domain", "type": "domain_root"}],
-                    "mode": "ro",
-                    "completion_basis": "provider_outcome",
-                }
-            ]
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_COMMAND_UNKNOWN_PLACEHOLDER:unknown-placeholder:unknown"],
-    },
-    {
-        "name": "unused_placeholders_are_rejected",
-        "profile": _operator_profile_payload(
-            commands=[
-                {
-                    "id": "unused-placeholder",
-                    "argv": ["git", "-C", "{domain}", "status"],
-                    "placeholders": [
-                        {"name": "domain", "type": "domain_root"},
-                        {"name": "message", "type": "text"},
-                    ],
-                    "mode": "ro",
-                    "completion_basis": "provider_outcome",
-                }
-            ]
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_COMMAND_UNUSED_PLACEHOLDER:unused-placeholder:message"],
-    },
-    {
-        "name": "path_traversal_is_rejected",
-        "profile": _operator_profile_payload(
-            domain_paths=[
-                {
-                    "path": "../wp-config.php",
-                    "operations": ["read"],
-                }
-            ]
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_PATH_TRAVERSAL:../wp-config.php"],
-    },
-    {
-        "name": "absolute_path_outside_the_domain_is_rejected",
-        "profile": _operator_profile_payload(
-            domain_paths=[
-                {
-                    "path": "/var/www/another-store/wp-content",
-                    "operations": ["read"],
+                    "layer": 3,
+                    "cpu_quota": "100%",
+                    "memory_max": "1G",
+                    "tasks_max": 256,
+                    "window_default_seconds": 1800,
+                    "window_max_seconds": 3600,
                 }
             ],
-            disposable_paths=[],
         ),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": [
-            "OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN:/var/www/another-store/wp-content"
-        ],
+        "violations": ["OPERATOR_PROFILE_INVALID_LAYER_WINDOW:3:max_exceeds_ceiling"],
     },
     {
-        "name": "disposable_path_must_be_inside_a_domain_path",
+        "name": "a_window_default_above_its_maximum_is_rejected",
         "profile": _operator_profile_payload(
-            disposable_paths=["wp-content/uploads/cache"]
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_DISPOSABLE_NOT_IN_DOMAIN:wp-content/uploads/cache"],
-    },
-    {
-        "name": "claims_directory_must_be_excluded_from_git",
-        "profile": _operator_profile_payload(
-            git={"baseline": "HEAD", "excludes": [".cache"]}
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED:.nutria/claims"],
-    },
-    {
-        "name": "git_exclude_cannot_cover_a_domain_path",
-        "profile": _operator_profile_payload(
-            git={"baseline": "HEAD", "excludes": [".nutria", "wp-content"]}
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_GIT_EXCLUDE_COVERS_DOMAIN_PATH:wp-content"],
-    },
-    {
-        "name": "unknown_role_capability_is_rejected",
-        "profile": _operator_profile_payload(
-            roles={
-                **_operator_profile_payload()["roles"],
-                "read": "wp.theme.unknown",
-            }
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": [
-            "OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY:read:wp.theme.unknown"
-        ],
-    },
-    {
-        "name": "public_audience_role_capability_is_rejected",
-        "profile": _operator_profile_payload(),
-        "capabilities": {
-            **_OPERATOR_VECTOR_CAPABILITIES,
-            "wp.theme.read": {"requirements": {"audience": ["public_customer"]}},
-        },
-        "violations": ["OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE:read:wp.theme.read"],
-    },
-    {
-        "name": "read_only_commands_use_provider_outcome",
-        "profile": _operator_profile_payload(
-            commands=[
+            layer_configs=[
                 {
-                    "id": "git-status",
-                    "argv": ["git", "-C", "{domain}", "status"],
-                    "placeholders": [{"name": "domain", "type": "domain_root"}],
-                    "mode": "ro",
-                    "completion_basis": "verified_readback",
+                    "layer": 0,
+                    "cpu_quota": "50%",
+                    "memory_max": "512M",
+                    "tasks_max": 128,
+                    "window_default_seconds": 7200,
+                    "window_max_seconds": 3600,
                 }
             ]
         ),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_INVALID_LAYER_WINDOW:0:default_exceeds_max"],
+    },
+    {
+        "name": "a_layer_config_for_an_unsupported_layer_is_rejected",
+        "profile": _operator_profile_payload(
+            layer_configs=[
+                {
+                    "layer": 2,
+                    "cpu_quota": "100%",
+                    "memory_max": "1G",
+                    "tasks_max": 256,
+                    "window_default_seconds": 1800,
+                    "window_max_seconds": 3600,
+                }
+            ]
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED:2"],
+    },
+    {
+        "name": "duplicate_bulk_paths_are_rejected",
+        "profile": _operator_profile_payload(
+            bulk_paths=["wp-content/uploads", "/var/www/wordpress/wp-content/uploads"]
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_DUPLICATE_BULK_PATH:wp-content/uploads"],
+    },
+    {
+        "name": "bulk_path_traversal_is_rejected",
+        "profile": _operator_profile_payload(bulk_paths=["wp-content/../../etc"]),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_PATH_TRAVERSAL:wp-content/../../etc"],
+    },
+    {
+        "name": "bulk_path_outside_the_root_is_rejected",
+        "profile": _operator_profile_payload(bulk_paths=["/var/www/other/uploads"]),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
         "violations": [
-            "OPERATOR_PROFILE_COMMAND_COMPLETION_BASIS:git-status:ro requires provider_outcome"
+            "OPERATOR_PROFILE_PATH_OUTSIDE_APPLICATION_ROOT:/var/www/other/uploads"
         ],
     },
     {
-        "name": "exec_operation_requires_commands",
-        "profile": _operator_profile_payload(commands=[]),
+        "name": "a_relative_application_root_is_rejected",
+        "profile": _operator_profile_payload(application_root="var/www/wordpress"),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_EXEC_WITHOUT_COMMANDS"],
+        "violations": ["OPERATOR_PROFILE_APPLICATION_ROOT_INVALID:var/www/wordpress"],
+    },
+    {
+        "name": "a_database_without_a_name_is_rejected",
+        "profile": _operator_profile_payload(database={"kind": "mariadb"}),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_INVALID_DATABASE:mariadb_without_name"],
+    },
+    {
+        "name": "a_named_database_of_kind_none_is_rejected",
+        "profile": _operator_profile_payload(
+            database={"kind": "none", "name": "wordpress"}
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_INVALID_DATABASE:none_with_name"],
+    },
+    {
+        "name": "duplicate_layer2_services_are_rejected",
+        "profile": _operator_profile_payload(layer2_services=["nginx", "nginx"]),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": ["OPERATOR_PROFILE_DUPLICATE_LAYER2_SERVICE:nginx"],
     },
     {
         "name": "duplicate_smoke_check_ids_are_rejected",
@@ -2058,74 +1735,30 @@ OPERATOR_PROFILE_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
         "violations": ["OPERATOR_PROFILE_DUPLICATE_SMOKE_CHECK_ID:home-status"],
     },
     {
-        "name": "root_domain_path_means_the_configured_root",
-        "profile": _operator_profile_payload(
-            domain_paths=[
-                {
-                    "path": "/",
-                    "root": True,
-                    "operations": ["read", "create", "edit", "delete", "exec"],
-                    "sticky": True,
-                }
-            ],
-            disposable_paths=[".cache"],
-            git={"baseline": "HEAD", "excludes": [".nutria", ".cache"]},
-        ),
+        "name": "duplicate_transports_are_rejected",
+        "profile": _operator_profile_payload(transports=["ssh", "ssh"]),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": [],
+        "violations": ["OPERATOR_PROFILE_DUPLICATE_TRANSPORT:ssh"],
     },
     {
-        "name": "root_marker_requires_the_explicit_flag",
+        "name": "unknown_role_capability_is_rejected",
         "profile": _operator_profile_payload(
-            domain_paths=[{"path": "/", "operations": ["read"]}],
-            disposable_paths=[],
+            roles={
+                **_operator_profile_payload()["roles"],
+                "read": "wp.theme.unknown",
+            }
         ),
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_ROOT_PATH_INVALID:/"],
+        "violations": ["OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY:read:wp.theme.unknown"],
     },
     {
-        "name": "external_log_check_must_be_outside_the_domain",
-        "profile": _operator_profile_payload(
-            commands=[
-                *_operator_profile_payload()["commands"],
-                {
-                    "id": "log-helper",
-                    "argv": ["/usr/local/lib/nutria-operator/log-helper"],
-                    "mode": "ro",
-                    "completion_basis": "provider_outcome",
-                },
-            ],
-            smoke_checks=[
-                {
-                    "id": "php-fatal",
-                    "kind": "external_log_tail",
-                    "path": "/var/www/nutrivip/wp-content/debug.log",
-                    "pattern": "PHP Fatal error",
-                    "helper_command": "log-helper",
-                }
-            ],
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": [
-            "OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN:"
-            "/var/www/nutrivip/wp-content/debug.log"
-        ],
-    },
-    {
-        "name": "external_log_check_requires_a_fixed_helper_command",
-        "profile": _operator_profile_payload(
-            smoke_checks=[
-                {
-                    "id": "php-fatal",
-                    "kind": "external_log_tail",
-                    "path": "/var/log/php-fpm.log",
-                    "pattern": "PHP Fatal error",
-                    "helper_command": "missing-helper",
-                }
-            ],
-        ),
-        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
-        "violations": ["OPERATOR_PROFILE_EXTERNAL_LOG_HELPER:missing-helper"],
+        "name": "public_audience_role_capability_is_rejected",
+        "profile": _operator_profile_payload(),
+        "capabilities": {
+            **_OPERATOR_VECTOR_CAPABILITIES,
+            "wp.theme.read": {"requirements": {"audience": ["public_customer"]}},
+        },
+        "violations": ["OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE:read:wp.theme.read"],
     },
     {
         "name": "declared_settings_slots_must_be_used",
@@ -2142,7 +1775,23 @@ OPERATOR_PROFILE_CONFORMANCE_VECTORS: tuple[dict[str, Any], ...] = (
         "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
         "violations": ["OPERATOR_PROFILE_SETTINGS_SLOT_UNUSED:site_urls"],
     },
+    {
+        "name": "an_external_log_may_live_outside_the_application_root",
+        "profile": _operator_profile_payload(
+            smoke_checks=[
+                {
+                    "id": "php-fatal",
+                    "kind": "log_no_new_pattern",
+                    "path": "/var/log/php8.2-fpm.log",
+                    "pattern": "PHP Fatal error",
+                }
+            ]
+        ),
+        "capabilities": _OPERATOR_VECTOR_CAPABILITIES,
+        "violations": [],
+    },
 )
+
 
 _SESSION_FACT_CHECKS = [
     {"check_id": "home-status", "state": "verified"},

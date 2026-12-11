@@ -1,4 +1,4 @@
-"""Level-2 operator profiles: one generic validator, path safety and exact command rendering."""
+"""Level-2 server profiles (ADR-0022): one generic validator, layers, windows and binding."""
 
 from __future__ import annotations
 
@@ -10,9 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from nutria_plugin import (
-    OPERATOR_COMMAND_INVALID_VALUE,
-    OPERATOR_COMMAND_MISSING_VALUE,
-    OPERATOR_COMMAND_UNKNOWN_VALUE,
+    OPERATOR_CERTIFICATE_EXPIRED,
     OPERATOR_DOMAIN_DIRTY,
     OPERATOR_ENTRY_EXPIRED,
     OPERATOR_ENTRY_REVOKED,
@@ -20,27 +18,20 @@ from nutria_plugin import (
     OPERATOR_EXTERNAL_ORIGIN,
     OPERATOR_FILE_CLAIMED,
     OPERATOR_GRANT_EXCEEDED,
+    OPERATOR_LAYER_NOT_GRANTED,
     OPERATOR_NOT_GRANTED,
     OPERATOR_PATH_CONFORMANCE_VECTORS,
+    OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT,
     OPERATOR_PROFILE_CONFORMANCE_VECTORS,
-    OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED,
-    OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN,
-    OPERATOR_PROFILE_DISPOSABLE_OVERLAPS_CLAIMS,
     OPERATOR_PROFILE_DUPLICATE_ID,
     OPERATOR_PROFILE_BINDING_INVALID,
     OPERATOR_PROFILE_BINDING_MISSING,
-    OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN,
-    OPERATOR_PROFILE_GIT_EXCLUDE_OUTSIDE_DOMAIN,
-    OPERATOR_PROFILE_ROOT_PATH_INVALID,
     OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE,
     OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY,
-    OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN,
     OPERATOR_ROLLBACK_CONFLICT,
-    OperatorCommand,
-    OperatorCommandError,
-    OperatorDomainPath,
-    OperatorExternalLogTailCheck,
+    OperatorLayer,
     OperatorPathError,
+    OperatorProfile,
     OperatorProfileBindingError,
     OperatorProfileError,
     PluginManifest,
@@ -49,10 +40,10 @@ from nutria_plugin import (
     bound_fingerprint,
     check_operator_profile,
     check_operator_profiles,
+    normalize_operator_layer,
     operator_absolute_path,
-    operator_declared_path,
+    operator_layer_name,
     operator_path_within,
-    render_operator_argv,
     structural_fingerprint,
 )
 from nutria_plugin.operator import (
@@ -60,26 +51,22 @@ from nutria_plugin.operator import (
     _operator_profile_payload,
 )
 
-FIXTURE = Path(__file__).parent / "fixtures" / "manifest_0_12_wp_child_theme.json"
+FIXTURE = Path(__file__).parent / "fixtures" / "manifest_0_13_wordpress_server.json"
 
 
 def _fixture_payload() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
-def _fixture_profile() -> dict:
-    return _fixture_payload()["operator_profiles"][0]
-
-
 def test_path_vectors_match_the_reference_rule() -> None:
     for vector in OPERATOR_PATH_CONFORMANCE_VECTORS:
         if "violation" in vector:
             with pytest.raises(OperatorPathError) as error:
-                operator_absolute_path(vector["domain_root"], vector["path"])
+                operator_absolute_path(vector["application_root"], vector["path"])
             assert error.value.code == vector["violation"], vector["name"]
         else:
             assert (
-                operator_absolute_path(vector["domain_root"], vector["path"]).as_posix()
+                operator_absolute_path(vector["application_root"], vector["path"]).as_posix()
                 == vector["absolute"]
             ), vector["name"]
 
@@ -103,31 +90,60 @@ def test_the_sample_manifest_validates_and_has_stable_fingerprints() -> None:
     manifest = PluginManifest.from_file(FIXTURE)
     profile = manifest.operator_profiles[0]
 
-    assert profile.id == "wp-child-theme"
+    assert profile.id == "wordpress-server"
+    assert profile.application_kind.value == "wordpress"
+    assert profile.application_user == "www-data"
+    assert profile.database.kind.value == "mariadb"
     assert profile.domain_ref == "content.wordpress"
     assert profile.roles.read == "wp.theme.read"
     assert profile.roles.close == "wp.session.close"
+    assert [int(item) for item in profile.supported_layers] == [0, 1]
     assert profile.fingerprint() == profile.fingerprint()
     assert len(profile.fingerprint()) == 64
-    assert profile.sticky_paths() == ["wp-content/themes/nutrivip-child"]
 
 
-def test_the_profile_fingerprint_changes_with_the_profile() -> None:
+def test_the_profile_fingerprint_changes_with_a_limit() -> None:
     first = PluginManifest.from_file(FIXTURE).operator_profiles[0]
     payload = _fixture_payload()
-    payload["operator_profiles"][0]["commands"][0]["argv"].append("--short")
+    payload["operator_profiles"][0]["layer_configs"][1]["memory_max"] = "2G"
     second = PluginManifest.model_validate(payload).operator_profiles[0]
 
     assert first.fingerprint() != second.fingerprint()
+
+
+def test_layers_are_the_four_unix_identities() -> None:
+    assert [int(item) for item in OperatorLayer] == [0, 1, 2, 3]
+    assert [operator_layer_name(item) for item in OperatorLayer] == [
+        "observe",
+        "work",
+        "services",
+        "administration",
+    ]
+    assert normalize_operator_layer("work") is OperatorLayer.WORK
+    assert normalize_operator_layer(2) is OperatorLayer.SERVICES
+    assert normalize_operator_layer("layer3") is OperatorLayer.ADMINISTRATION
+    with pytest.raises(ValueError):
+        normalize_operator_layer(4)
+
+
+def test_layer_defaults_and_ceilings_follow_adr_0022() -> None:
+    profile = OperatorProfile.model_validate(_operator_profile_payload(layer_configs=[]))
+
+    assert profile.supports_layer(0) is True
+    assert profile.supports_layer("work") is True
+    assert profile.supports_layer(2) is False
+    observe = profile.layer_config(0)
+    assert (observe.window_default_seconds, observe.window_max_seconds) == (3600, 7200)
+    admin = profile.layer_config(3)
+    assert admin.window_max_seconds == 1800
+    assert admin.cpu_quota and admin.memory_max and admin.tasks_max > 0
 
 
 def test_manifest_rejects_an_unknown_role_capability() -> None:
     payload = _fixture_payload()
     payload["operator_profiles"][0]["roles"]["read"] = "wp.theme.unknown"
 
-    with pytest.raises(
-        ValidationError, match=OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY
-    ):
+    with pytest.raises(ValidationError, match=OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY):
         PluginManifest.model_validate(payload)
 
 
@@ -138,9 +154,7 @@ def test_manifest_rejects_a_public_role_capability() -> None:
     )
     read_capability["requirements"]["audience"] = ["public_customer"]
 
-    with pytest.raises(
-        ValidationError, match=OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE
-    ):
+    with pytest.raises(ValidationError, match=OPERATOR_PROFILE_ROLE_PUBLIC_AUDIENCE):
         PluginManifest.model_validate(payload)
 
 
@@ -152,78 +166,10 @@ def test_manifest_rejects_duplicate_profile_ids() -> None:
         PluginManifest.model_validate(payload)
 
 
-def test_claims_directory_must_be_inside_the_domain_and_excluded_from_git() -> None:
-    outside = check_operator_profile(
-        _operator_profile_payload(claims_dir="/etc/nutria-claims"),
-        capabilities=_OPERATOR_VECTOR_CAPABILITIES,
-    )
-    assert any(
-        item.startswith(OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN) for item in outside
-    )
+def test_bulk_paths_are_normalised_relative_to_the_root() -> None:
+    profile = OperatorProfile.model_validate(_operator_profile_payload())
 
-    not_excluded = check_operator_profile(
-        _operator_profile_payload(git={"baseline": "HEAD", "excludes": []}),
-        capabilities=_OPERATOR_VECTOR_CAPABILITIES,
-    )
-    assert any(
-        item.startswith(OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED) for item in not_excluded
-    )
-
-
-def test_git_excludes_and_smoke_logs_stay_inside_the_domain() -> None:
-    violations = check_operator_profile(
-        _operator_profile_payload(
-            git={"baseline": "HEAD", "excludes": [".nutria", "/etc"]},
-            smoke_checks=[
-                {
-                    "id": "php-fatal",
-                    "kind": "log_no_new_pattern",
-                    "path": "/etc/passwd",
-                    "pattern": "root",
-                }
-            ],
-        ),
-        capabilities=_OPERATOR_VECTOR_CAPABILITIES,
-    )
-
-    assert any(
-        item.startswith(OPERATOR_PROFILE_GIT_EXCLUDE_OUTSIDE_DOMAIN) for item in violations
-    )
-    assert any(
-        item.startswith(OPERATOR_PROFILE_SMOKE_PATH_OUTSIDE_DOMAIN) for item in violations
-    )
-
-
-def test_disposable_paths_cannot_contain_the_claims_directory() -> None:
-    violations = check_operator_profile(
-        _operator_profile_payload(
-            domain_paths=[{"path": ".nutria", "operations": ["read", "delete"]}],
-            disposable_paths=[".nutria/claims/cache"],
-            git={"baseline": "HEAD", "excludes": [".nutria"]},
-        ),
-        capabilities=_OPERATOR_VECTOR_CAPABILITIES,
-    )
-
-    assert any(
-        item.startswith(OPERATOR_PROFILE_DISPOSABLE_OVERLAPS_CLAIMS)
-        for item in violations
-    )
-
-
-def test_duplicate_operations_are_rejected() -> None:
-    violations = check_operator_profile(
-        _operator_profile_payload(
-            domain_paths=[
-                {
-                    "path": "wp-content/themes/nutrivip-child",
-                    "operations": ["read", "read"],
-                }
-            ]
-        ),
-        capabilities=_OPERATOR_VECTOR_CAPABILITIES,
-    )
-
-    assert any("OPERATOR_PROFILE_DUPLICATE_OPERATION" in item for item in violations)
+    assert profile.bulk_paths == ["wp-content/uploads", "wp-content/cache"]
 
 
 def test_assert_operator_profiles_names_every_violation() -> None:
@@ -238,132 +184,6 @@ def test_assert_operator_profiles_names_every_violation() -> None:
     )
 
 
-def test_render_operator_argv_fills_typed_placeholders() -> None:
-    commit = OperatorCommand(
-        id="git-commit",
-        argv=["git", "-C", "{domain}", "commit", "-m", "{message}"],
-        placeholders=[
-            {"name": "domain", "type": "domain_root"},
-            {"name": "message", "type": "text"},
-        ],
-        mode="rw",
-        completion_basis="confirmed_mutation",
-    )
-    assert render_operator_argv(
-        commit, {"message": "Fix the header"}, domain_root="/var/www/site"
-    ) == ["git", "-C", "/var/www/site", "commit", "-m", "Fix the header"]
-
-    read_file = OperatorCommand(
-        id="read-file",
-        argv=["cat", "{file}"],
-        placeholders=[{"name": "file", "type": "domain_path"}],
-        mode="ro",
-        completion_basis="provider_outcome",
-    )
-    assert render_operator_argv(
-        read_file,
-        {"file": "wp-content/themes/child/style.css"},
-        domain_root="/var/www/site",
-    ) == ["cat", "/var/www/site/wp-content/themes/child/style.css"]
-
-
-def test_render_operator_argv_rejects_traversal_missing_and_unknown_values() -> None:
-    command = OperatorCommand(
-        id="read-file",
-        argv=["cat", "{file}"],
-        placeholders=[{"name": "file", "type": "domain_path"}],
-        mode="ro",
-        completion_basis="provider_outcome",
-    )
-
-    with pytest.raises(OperatorCommandError) as traversal:
-        render_operator_argv(
-            command, {"file": "../../etc/passwd"}, domain_root="/var/www/site"
-        )
-    assert traversal.value.code == OPERATOR_COMMAND_INVALID_VALUE
-
-    with pytest.raises(OperatorCommandError) as missing:
-        render_operator_argv(command, {}, domain_root="/var/www/site")
-    assert missing.value.code == OPERATOR_COMMAND_MISSING_VALUE
-
-    with pytest.raises(OperatorCommandError) as unknown:
-        render_operator_argv(
-            command, {"file": "style.css", "other": "x"}, domain_root="/var/www/site"
-        )
-    assert unknown.value.code == OPERATOR_COMMAND_UNKNOWN_VALUE
-
-
-def test_each_typed_placeholder_accepts_a_valid_value_and_rejects_another() -> None:
-    cases = {
-        "commit_sha": ("a" * 40, "not-a-sha"),
-        "git_ref": ("main", "../main"),
-        "identifier": ("theme.cache", "Not An Identifier"),
-        "integer": ("42", "4.2"),
-        "text": ("hello world", "bad\nvalue"),
-    }
-    for placeholder_type, (good, bad) in cases.items():
-        command = OperatorCommand(
-            id=f"echo-{placeholder_type.replace('_', '-')}",
-            argv=["echo", "{value}"],
-            placeholders=[{"name": "value", "type": placeholder_type}],
-            mode="ro",
-            completion_basis="provider_outcome",
-        )
-        assert render_operator_argv(command, {"value": good}) == ["echo", good]
-        with pytest.raises(OperatorCommandError) as error:
-            render_operator_argv(command, {"value": bad})
-        assert error.value.code == OPERATOR_COMMAND_INVALID_VALUE
-
-
-def test_domain_root_placeholder_is_fixed_by_the_profile() -> None:
-    command = OperatorCommand(
-        id="git-status",
-        argv=["git", "-C", "{domain}", "status"],
-        placeholders=[{"name": "domain", "type": "domain_root"}],
-        mode="ro",
-        completion_basis="provider_outcome",
-    )
-
-    with pytest.raises(OperatorCommandError) as error:
-        render_operator_argv(
-            command,
-            {"domain": "/var/www/another-site"},
-            domain_root="/var/www/site",
-        )
-    assert error.value.code == OPERATOR_COMMAND_INVALID_VALUE
-
-
-def test_commands_must_pin_the_executable_and_declare_placeholders() -> None:
-    with pytest.raises(ValidationError, match="FIRST_ARGUMENT_PLACEHOLDER"):
-        OperatorCommand(
-            id="bad",
-            argv=["{command}", "status"],
-            placeholders=[{"name": "command", "type": "identifier"}],
-            mode="ro",
-            completion_basis="provider_outcome",
-        )
-
-    with pytest.raises(ValidationError, match="DUPLICATE_PLACEHOLDER"):
-        OperatorCommand(
-            id="bad",
-            argv=["git", "{domain}"],
-            placeholders=[
-                {"name": "domain", "type": "domain_root"},
-                {"name": "domain", "type": "domain_root"},
-            ],
-            mode="ro",
-            completion_basis="provider_outcome",
-        )
-
-    with pytest.raises(ValidationError, match="SHELL_METACHARACTER"):
-        OperatorCommand(
-            id="bad",
-            argv=["git", "status", "|", "tee"],
-            mode="ro",
-            completion_basis="provider_outcome",
-        )
-
-
 def test_operator_runtime_error_codes_are_the_closed_set() -> None:
     assert OPERATOR_ERROR_CODES == {
         OPERATOR_FILE_CLAIMED,
@@ -374,17 +194,12 @@ def test_operator_runtime_error_codes_are_the_closed_set() -> None:
         OPERATOR_NOT_GRANTED,
         OPERATOR_ENTRY_EXPIRED,
         OPERATOR_ENTRY_REVOKED,
+        OPERATOR_LAYER_NOT_GRANTED,
+        OPERATOR_CERTIFICATE_EXPIRED,
     }
-    assert {
-        "OPERATOR_FILE_CLAIMED",
-        "OPERATOR_DOMAIN_DIRTY",
-        "OPERATOR_ROLLBACK_CONFLICT",
-        "OPERATOR_EXTERNAL_ORIGIN",
-        "OPERATOR_GRANT_EXCEEDED",
-        "OPERATOR_NOT_GRANTED",
-        "OPERATOR_ENTRY_EXPIRED",
-        "OPERATOR_ENTRY_REVOKED",
-    } == OPERATOR_ERROR_CODES
+    assert "OPERATOR_LAYER_NOT_GRANTED" in OPERATOR_ERROR_CODES
+    assert "OPERATOR_CERTIFICATE_EXPIRED" in OPERATOR_ERROR_CODES
+    assert "OPERATOR_FILE_CLAIMED" in OPERATOR_ERROR_CODES
 
 
 def test_manifest_without_operator_profiles_stays_valid() -> None:
@@ -406,63 +221,26 @@ def test_duplicate_profile_ids_are_found_without_a_manifest() -> None:
 def _slotted_payload() -> dict:
     payload = _operator_profile_payload()
     payload["settings_slots"] = [
-        "domain_root",
-        "owner",
-        "group",
+        "application_root",
+        "application_user",
+        "application_group",
         "site_urls",
         "service",
-        "external_log",
-    ]
-    payload["domain_paths"] = [
-        {
-            "path": "/",
-            "root": True,
-            "operations": ["read", "create", "edit", "delete", "exec"],
-            "sticky": True,
-        }
-    ]
-    payload["disposable_paths"] = [".cache"]
-    payload["git"] = {"baseline": "HEAD", "excludes": [".nutria", ".cache"]}
-    payload["commands"] = [
-        *payload["commands"],
-        {
-            "id": "log-helper",
-            "argv": ["/usr/local/lib/nutria-operator/log-helper"],
-            "mode": "ro",
-            "completion_basis": "provider_outcome",
-        },
-    ]
-    payload["smoke_checks"] = [
-        {
-            "id": "home-status",
-            "kind": "url_status",
-            "url": "https://example.invalid/",
-            "expected_codes": [200, 301, 302],
-        },
-        {
-            "id": "php-fatal",
-            "kind": "external_log_tail",
-            "path": "/var/log/example-php.log",
-            "pattern": "PHP Fatal error",
-            "helper_command": "log-helper",
-        },
-        {
-            "id": "php-fpm",
-            "kind": "service_active",
-            "service": "php-fpm",
-        },
+        "log_path",
+        "database_name",
     ]
     return payload
 
 
-def _settings(domain_root: str = "/var/www/wordpress/wp-content/themes/qoe-nutrivip") -> dict:
+def _settings(application_root: str = "/var/www/wordpress") -> dict:
     return {
-        "domain_root": domain_root,
-        "owner": "www-data",
-        "group": "www-data",
+        "application_root": application_root,
+        "application_user": "www-data",
+        "application_group": "www-data",
         "site_urls": ["https://nutrivip.es/", "https://nutrivip.es/tienda/"],
         "service": "php8.5-fpm",
-        "external_log": "/var/log/php8.5-fpm.log",
+        "log_path": "/var/log/php8.5-fpm.log",
+        "database_name": "nutrivip_wp",
     }
 
 
@@ -470,9 +248,10 @@ def test_settings_slots_bind_every_store_value() -> None:
     bound = bind_operator_profile(_slotted_payload(), _settings())
 
     assert check_operator_profile(bound) == []
-    assert bound.domain_root == "/var/www/wordpress/wp-content/themes/qoe-nutrivip"
-    assert bound.onboarding.owner == "www-data"
-    assert bound.onboarding.group == "www-data"
+    assert bound.application_root == "/var/www/wordpress"
+    assert bound.application_user == "www-data"
+    assert bound.application_group == "www-data"
+    assert bound.database.name == "nutrivip_wp"
     assert [item.url for item in bound.smoke_checks if item.kind == "url_status"] == [
         "https://nutrivip.es/",
         "https://nutrivip.es/tienda/",
@@ -483,11 +262,16 @@ def test_settings_slots_bind_every_store_value() -> None:
     ]
     service = next(item for item in bound.smoke_checks if item.kind == "service_active")
     assert service.service == "php8.5-fpm"
-    external = next(
-        item for item in bound.smoke_checks if item.kind == "external_log_tail"
+    log = next(item for item in bound.smoke_checks if item.kind == "log_no_new_pattern")
+    assert log.path == "/var/log/php8.5-fpm.log"
+
+
+def test_log_path_none_removes_the_log_check() -> None:
+    bound = bind_operator_profile(
+        _slotted_payload(), {**_settings(), "log_path": None}
     )
-    assert isinstance(external, OperatorExternalLogTailCheck)
-    assert external.path == "/var/log/php8.5-fpm.log"
+
+    assert all(item.kind != "log_no_new_pattern" for item in bound.smoke_checks)
 
 
 def test_structural_fingerprint_ignores_settings_and_bound_fingerprint_tracks_them() -> None:
@@ -495,12 +279,13 @@ def test_structural_fingerprint_ignores_settings_and_bound_fingerprint_tracks_th
     other = bind_operator_profile(
         _slotted_payload(),
         {
-            **_settings("/var/www/another/wp-content/themes/other"),
-            "owner": "deploy",
-            "group": "deploy",
+            **_settings("/var/www/another-wordpress"),
+            "application_user": "deploy",
+            "application_group": "deploy",
             "site_urls": ["https://example.org/"],
             "service": "php8.4-fpm",
-            "external_log": "/var/log/other-php.log",
+            "log_path": "/var/log/other-php.log",
+            "database_name": "other_wp",
         },
     )
 
@@ -511,7 +296,7 @@ def test_structural_fingerprint_ignores_settings_and_bound_fingerprint_tracks_th
     assert profile.fingerprint() == bound_fingerprint(profile)
 
     changed = _slotted_payload()
-    changed["commands"][0]["argv"].append("--short")
+    changed["layer_configs"][0]["tasks_max"] = 999
     assert structural_fingerprint(
         bind_operator_profile(changed, _settings())
     ) != structural_fingerprint(profile)
@@ -526,43 +311,55 @@ def test_a_profile_without_settings_keeps_the_plain_fingerprint() -> None:
 
 def test_binding_requires_every_declared_slot_and_revalidates_values() -> None:
     with pytest.raises(OperatorProfileBindingError) as missing:
-        bind_operator_profile(_slotted_payload(), {"domain_root": "/var/www/site"})
+        bind_operator_profile(_slotted_payload(), {"application_root": "/var/www/site"})
     assert any(
-        item == f"{OPERATOR_PROFILE_BINDING_MISSING}:owner"
+        item == f"{OPERATOR_PROFILE_BINDING_MISSING}:application_user"
         for item in missing.value.violations
     )
 
-    with pytest.raises(OperatorProfileBindingError) as invalid:
-        bind_operator_profile(
-            _slotted_payload(),
-            {
-                **_settings(),
-                "external_log": (
-                    "/var/www/wordpress/wp-content/themes/qoe-nutrivip/debug.log"
-                ),
-            },
-        )
-    assert any(
-        item.startswith(OPERATOR_PROFILE_EXTERNAL_LOG_INSIDE_DOMAIN)
-        for item in invalid.value.violations
-    )
-
     with pytest.raises(OperatorProfileBindingError) as traversal:
-        bind_operator_profile(_slotted_payload(), {**_settings(), "domain_root": "/var/www/../etc"})
-    assert f"{OPERATOR_PROFILE_BINDING_INVALID}:domain_root" in traversal.value.violations
-
-
-def test_root_marker_resolves_to_the_domain_root_itself() -> None:
-    bound = bind_operator_profile(_slotted_payload(), _settings())
-
-    assert bound.domain_paths[0].root is True
-    assert bound.domain_paths[0].path == "/"
-    assert operator_declared_path(bound.domain_root, bound.domain_paths[0]).as_posix() == (
-        bound.domain_root
+        bind_operator_profile(
+            _slotted_payload(), {**_settings(), "application_root": "/var/www/../etc"}
+        )
+    assert (
+        f"{OPERATOR_PROFILE_BINDING_INVALID}:application_root"
+        in traversal.value.violations
     )
-    with pytest.raises(OperatorPathError) as error:
-        operator_declared_path(bound.domain_root, {"path": "/", "root": False})
-    assert error.value.code == "OPERATOR_PATH_OUTSIDE_DOMAIN"
 
-    with pytest.raises(ValidationError, match=OPERATOR_PROFILE_ROOT_PATH_INVALID):
-        OperatorDomainPath(path="/", operations=["read"])
+    with pytest.raises(OperatorProfileBindingError) as relative:
+        bind_operator_profile(
+            _slotted_payload(), {**_settings(), "application_root": "www/site"}
+        )
+    assert (
+        f"{OPERATOR_PROFILE_BINDING_INVALID}:application_root"
+        in relative.value.violations
+    )
+
+
+def test_the_old_path_operation_schema_is_gone() -> None:
+    # ADR-0022 removed it without a shim: these names must not come back.
+    import nutria_plugin
+    import nutria_plugin.operator as operator_module
+
+    for name in (
+        "OperatorDomainPath",
+        "OperatorPathOperation",
+        "OperatorUserMode",
+        "OperatorCommand",
+        "OperatorCommandPlaceholder",
+        "OperatorPlaceholderType",
+        "OperatorOnboarding",
+        "OperatorGitSpec",
+        "OperatorExternalLogTailCheck",
+        "render_operator_argv",
+        "operator_declared_path",
+    ):
+        assert not hasattr(operator_module, name), name
+        assert not hasattr(nutria_plugin, name), name
+    assert not hasattr(operator_module, "OperatorCommandError")
+
+
+def test_outside_application_root_code_is_stable() -> None:
+    with pytest.raises(OperatorPathError) as error:
+        operator_absolute_path("/var/www/site", "/etc/passwd")
+    assert error.value.code == OPERATOR_PATH_OUTSIDE_APPLICATION_ROOT

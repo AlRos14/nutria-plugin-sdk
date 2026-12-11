@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.13.0
+
+Breaking for the operator block only (ADR-0022, level 2 by UNIX layers); manifest schema `6.0` is
+unchanged and every non-operator manifest, operation fact and session fact keeps validating. The
+0.12 path/operation operator schema never reached a production install, so it is removed without a
+compatibility shim. This release also carries the 0.12.2 provider-usage facts below.
+
+### Server profiles and layers
+
+- Replace `OperatorDomainPath`, `OperatorPathOperation`, `OperatorUserMode`, the `OperatorCommand`
+  catalogue with typed placeholders, `OperatorOnboarding`, `OperatorGitSpec`,
+  `OperatorExternalLogTailCheck`, `render_operator_argv`, `operator_declared_path` and their error
+  codes with **server profiles** (`OperatorProfile`): application kind
+  (`wordpress`/`odoo`/`generic`), application user/group, `application_root`, git-excluded
+  `bulk_paths`, `database` (`kind`/`name`), `layer2_services`, smoke checks, `supported_layers`,
+  per-layer `layer_configs` (CPUQuota/MemoryMax/TasksMax and window default/maximum) and the role
+  map. Windows are capped per layer (0/1 ≤ 2 h, 2 ≤ 1 h, 3 ≤ 30 min); a supported layer without a
+  config uses the SDK defaults (`profile.layer_config(layer)`).
+- Add `OperatorLayer` (`IntEnum` 0–3: observe/work/services/administration) with
+  `normalize_operator_layer`, `operator_layer_name`, `OperatorLayerValue` (int or name in JSON)
+  and `OperatorProfile.supports_layer`.
+- Settings slots are renamed to the server fields (`application_root`, `application_user`,
+  `application_group`, `database_name`, `site_urls`, `service`, `log_path`); `bind_operator_profile`,
+  `structural_fingerprint` and `bound_fingerprint` keep their contract on the new names.
+  `log_no_new_pattern` paths may now be absolute anywhere the layer user can read them.
+- Add the runtime codes `OPERATOR_LAYER_NOT_GRANTED` and `OPERATOR_CERTIFICATE_EXPIRED` to
+  `OPERATOR_ERROR_CODES` / `OperatorErrorCode`; the useful 0.12 codes (`OPERATOR_FILE_CLAIMED`,
+  `OPERATOR_DOMAIN_DIRTY`, `OPERATOR_ROLLBACK_CONFLICT`, `OPERATOR_EXTERNAL_ORIGIN`,
+  `OPERATOR_GRANT_EXCEEDED`, `OPERATOR_NOT_GRANTED`, `OPERATOR_ENTRY_EXPIRED`,
+  `OPERATOR_ENTRY_REVOKED`) stay.
+- Add optional `SessionFacts.db_backup_ref` / `db_backup_sha256` (a travelling pair, validated by
+  `SESSION_FACTS_DB_BACKUP_INCOMPLETE`) for the layer 1+ database dump receipt.
+- Rewrite the conformance vectors for profiles, paths and session facts; replace the
+  `manifest_0_12_wp_child_theme.json` fixture with `manifest_0_13_wordpress_server.json`; add
+  tests proving the old schema names are gone.
+- Rewrite `docs/operator-profiles.md`, the operator sections of `docs/manifest.md`,
+  `docs/python-api.md`, the plugin authoring guide (§4.8) and the WordPress/Odoo briefs.
+
 ## 0.12.2 (unreleased)
 
 Additive: all 0.12.1 operation facts and plugin results keep validating unchanged; manifest schema

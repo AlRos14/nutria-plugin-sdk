@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, and level-2 operator profiles. SDK 0.12.2 accepts
+accounts, connection health, and level-2 operator profiles. SDK 0.13.0 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -130,10 +130,10 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | skill frontmatter with `triggers` (or any unknown key) | `triggers` |
 | reviewable action referencing unknown or mis-typed capabilities | existing reviewable errors |
 | `health.tool` without a matching `capability.tool` | `must be a declared capability tool` |
-| operator profile path traversal or absolute path outside `domain_root` | `OPERATOR_PROFILE_PATH_TRAVERSAL` / `OPERATOR_PROFILE_PATH_OUTSIDE_DOMAIN` |
-| operator command template with a shell metacharacter or unknown placeholder | `OPERATOR_PROFILE_COMMAND_SHELL_METACHARACTER` / `OPERATOR_PROFILE_COMMAND_UNKNOWN_PLACEHOLDER` |
+| operator bulk path traversal or outside `application_root` | `OPERATOR_PROFILE_PATH_TRAVERSAL` / `OPERATOR_PROFILE_PATH_OUTSIDE_APPLICATION_ROOT` |
+| operator layer window above the layer ceiling | `OPERATOR_PROFILE_INVALID_LAYER_WINDOW` |
 | operator role naming a capability not in the manifest | `OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY` |
-| operator claims directory outside the domain or not excluded from git | `OPERATOR_PROFILE_CLAIMS_DIR_OUTSIDE_DOMAIN` / `OPERATOR_PROFILE_CLAIMS_DIR_NOT_EXCLUDED` |
+| operator layer config for an unsupported layer | `OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED` |
 
 Model-exposed `external_write` capabilities also declare `prepared_action`,
 `idempotency` and `completion`. Reviewable delivery capabilities are instead
@@ -196,55 +196,51 @@ and declare their actual `read` or `write` mutation scope. See
 ## Operator profiles
 
 `operator_profiles` is optional and validated by one generic mechanism
-(`src/nutria_plugin/operator.py::check_operator_profiles`). It declares the level-2 server domain a
-store grant can approve: paths with a closed operation vocabulary (`read`, `create`, `edit`,
-`delete`, `exec`), disposable paths, onboarding owner/group and sticky rules, exact `argv` commands
-with typed placeholders, smoke checks for automatic rollback, the git baseline and excludes, the
-claims directory, and the role map from `open`/`read`/`write`/`delete`/`exec`/`close`/`rollback`/
-`reconcile`/`status` to capabilities that must exist in the same manifest. A settings-bound profile
-may declare `settings_slots` (`domain_root`, `owner`, `group`, `site_urls`, `service`,
-`external_log`) and is filled by `bind_operator_profile`; `{"path": "/", "root": true}` declares the
-domain root itself, and `external_log_tail` reads one exact external log through a fixed helper.
+(`src/nutria_plugin/operator.py::check_operator_profiles`). Since SDK 0.13.0 (ADR-0022) a profile
+declares a **server**, not paths and operations: the application kind (`wordpress`, `odoo`,
+`generic`), application user/group and `application_root`, git-excluded `bulk_paths`, the database
+(`kind`/`name`), `layer2_services`, smoke checks, the `supported_layers` (`0..3`:
+observe/work/services/administration) and per-layer `layer_configs` (systemd-style `cpu_quota`,
+`memory_max`, `tasks_max` and entry window default/maximum; layers 0/1 at most 2 h, layer 2 at
+most 1 h, layer 3 at most 30 min). The role map (`open`/`read`/`write`/`exec`/`close`/`rollback`/
+`reconcile`/`status`) names capabilities that must exist in the same manifest; there is no command
+catalogue any more — the layer's UNIX identity is the permission. A settings-bound profile declares
+`settings_slots` (`application_root`, `application_user`, `application_group`, `database_name`,
+`site_urls`, `service`, `log_path`) and is filled by `bind_operator_profile`.
 
 ```json
 "operator_profiles": [{
-  "id": "wp-child-theme",
+  "id": "wordpress-server",
   "domain_ref": "content.wordpress",
-  "transports": ["ssh"],
-  "domain_root": "/var/www/nutrivip",
-  "domain_paths": [
-    {"path": "wp-content/themes/nutrivip-child",
-     "operations": ["read", "create", "edit", "delete", "exec"], "sticky": true}
-  ],
-  "disposable_paths": ["wp-content/themes/nutrivip-child/.cache"],
-  "onboarding": {"owner": "www-data", "group": "www-data"},
-  "commands": [
-    {"id": "git-status", "argv": ["git", "-C", "{domain}", "status", "--porcelain"],
-     "placeholders": [{"name": "domain", "type": "domain_root"}],
-     "mode": "ro", "completion_basis": "provider_outcome"}
-  ],
+  "transports": ["ssh", "ssm"],
+  "application_kind": "wordpress",
+  "application_user": "www-data",
+  "application_group": "www-data",
+  "application_root": "/var/www/wordpress",
+  "bulk_paths": ["wp-content/uploads", "wp-content/cache"],
+  "database": {"kind": "mariadb", "name": "wordpress"},
+  "layer2_services": ["nginx", "php8.2-fpm"],
   "smoke_checks": [
     {"id": "home-status", "kind": "url_status", "url": "https://nutrivip.example/",
      "expected_codes": [200, 301, 302]}
   ],
-  "git": {"baseline": "HEAD", "excludes": [".nutria"]},
-  "claims_dir": ".nutria/claims",
+  "supported_layers": [0, 1],
+  "layer_configs": [
+    {"layer": 1, "cpu_quota": "100%", "memory_max": "1G", "tasks_max": 512,
+     "window_default_seconds": 3600, "window_max_seconds": 7200}
+  ],
   "roles": {
     "open": "wp.session.open", "read": "wp.theme.read", "write": "wp.theme.write",
-    "delete": "wp.theme.delete", "exec": "wp.operator.exec", "close": "wp.session.close",
+    "exec": "wp.operator.exec", "close": "wp.session.close",
     "rollback": "wp.session.rollback", "reconcile": "wp.operator.status",
     "status": "wp.operator.status"
   }
 }]
 ```
 
-Paths are relative to `domain_root` or absolute inside it; `.`/`..`, empty segments, backslashes and
-absolute paths outside the domain are rejected. A command is an argv array, never a shell string:
-the executable is literal, every dynamic part is a declared typed placeholder (`domain_root`,
-`domain_path`, `text`, `identifier`, `git_ref`, `commit_sha`, `integer`), and shell metacharacters
-are rejected. `claims_dir` must be inside the domain, must not overlap a disposable path, and must
-be covered by a git exclude. A role capability offered to `public_customer` is rejected: level 2 is
-internal-only.
+`bulk_paths` are relative to `application_root` or absolute inside it; `.`/`..`, empty segments,
+backslashes and absolute paths outside the root are rejected. A role capability offered to
+`public_customer` is rejected: level 2 is internal-only.
 
 `OperatorProfile.fingerprint()` is the stable hash the Host stores in a grant.
 `structural_fingerprint()` ignores declared settings values; `bound_fingerprint()` includes the
