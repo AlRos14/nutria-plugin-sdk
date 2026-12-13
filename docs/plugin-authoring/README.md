@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.12.2** (manifest schema `6.0`).
+**Last verified against SDK 0.12.3** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -361,6 +361,7 @@ failed.
 | `capability.completion` | `evidence`, `receipts`, `basis`, `targets` |
 | `capability.hierarchical_attributes` | parent/children writes: `attribute`, `scopes` (`self`, `selected_children`, `all_children`) |
 | `capability.reviewable_action_id` | only on the delivery capability of a reviewable action |
+| `capability.recommended_permission` | optional recommendation (`without_asking` or `ask`; `RecommendedPermission`); only on `effect: write`, never a grant — the Host decides, section 4.2 |
 
 ### 4.2 Read or effect
 
@@ -376,6 +377,15 @@ failed.
 `delivery_confirmation` (acceptance is not delivery), `prepared_action` (a preview or preparation).
 `completion.targets: all_requested` means one success out of ten is not completion. Choose the strongest
 basis your provider can really satisfy, never a stronger one.
+
+On a `write` capability you may also declare `capability.recommended_permission`: the plugin's
+recommendation (`without_asking` or `ask`, type `RecommendedPermission`) for whether the agent may act
+without asking a person. It is never a grant: the Host decides, and an administrator will later be able
+to override it per brand. Omit it and the Host treats the capability as before. Recommend
+`without_asking` only for drafts and the plugin's own records; recommend `ask` for moving, renaming,
+deleting, approving, or anything a person would want to confirm. Effects outside the company never use
+it: any value on `read` or `external_write` is rejected, and `without_asking` is rejected with a
+`prepared_action` or an operator-profile role binding, which have their own approval path.
 
 ### 4.3 Argument schemas and data classes
 
@@ -961,7 +971,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.12.2,<0.13`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.12.3,<0.13`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1007,7 +1017,8 @@ restart the API if you installed by CLI while it was running (to verify whether 
 your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml`; check its
 pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, one
 that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11, and
-one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12; upgrade
+one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12, and one
+that declares `capability.recommended_permission` needs the Host on SDK 0.12.3; upgrade
 the Host before releasing that plugin.
 
 ### 11.3 Live-test checklist
@@ -1033,7 +1044,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.12.2,<0.13` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.12.3,<0.13` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

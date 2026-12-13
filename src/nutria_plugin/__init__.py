@@ -58,6 +58,7 @@ from .capabilities import (
     IdempotencyDescriptor,
     NonCallableReason,
     PreparedActionDescriptor,
+    RecommendedPermission,
     ResourceBinding,
     ResourceType,
     ResourceTypeDescriptor,
@@ -339,7 +340,7 @@ from .operation_facts import (
 )
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.12.2"
+_FALLBACK_VERSION = "0.12.3"
 
 
 def _source_checkout_version() -> str | None:
@@ -591,6 +592,7 @@ __all__ = [
     "IdempotencyDescriptor",
     "NonCallableReason",
     "PreparedActionDescriptor",
+    "RecommendedPermission",
     "ResourceBinding",
     "ResourceType",
     "ResourceTypeDescriptor",

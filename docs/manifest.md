@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, and level-2 operator profiles. SDK 0.12.2 accepts
+accounts, connection health, and level-2 operator profiles. SDK 0.12.3 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -34,6 +34,7 @@ Each capability declares:
   data (see [capability-families.md](capability-families.md));
 - `effect`: `read`, `write`, or `external_write` (the authority/mutation dimension);
 - `effect_scope`: `agent_local`, `internal_state`, `lifecycle`, or `world` (where the effect lands);
+- optional `recommended_permission`: `without_asking` or `ask` (see below);
 - concrete `tool` and optional `connection_id`;
 - typed `inputs`, `consumes`, and `produces` bindings, each carrying a `data_class`;
 - required `requirements.authority` and `requirements.audience`, plus resolved
@@ -67,6 +68,27 @@ where the effect lands:
 "Remember this" legitimately completes through `internal_state`. A completion
 expectation never exists merely because `effect != read`: it exists only when the
 capability declares completion evidence.
+
+### Recommended permission
+
+A capability may declare `recommended_permission`: `"without_asking"` or `"ask"`. It is the
+plugin's **recommendation** for whether the agent may act without asking a person, never a
+grant: the Host decides, and an administrator may later override the recommendation per brand.
+When the field is absent (the default is `None`, not stated), the Host treats the capability
+exactly as it did before this field existed.
+
+Recommend `"without_asking"` only for drafts and the plugin's own records (for example saving
+a draft note the person can review or discard). Recommend `"ask"` for moving, renaming,
+deleting, approving, or anything a person would want to confirm before it happens. Effects
+outside the company never use it: the field is allowed only on `effect: "write"` capabilities,
+so any value on a `read` or an `external_write` capability is rejected. `"without_asking"` is
+also rejected when the capability declares a `prepared_action` or is bound to a role of an
+operator profile, because both have their own approval path; `"ask"` stays allowed there.
+
+`model_dump(mode="json")` includes the field (`null` when not stated). Dumps that exclude
+`None` values — `to_file`, and the signing payload in the Python API documentation — omit an
+unstated field, so an unchanged manifest keeps the same canonical payload that way; a hash
+computed over a plain dump without excluding `None` does gain the `null` field.
 
 ### Completion contract
 
@@ -123,6 +145,9 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | `external_write` outside `effect_scope: world` | `effect_scope 'world'` |
 | `agent_local` with declared completion evidence | `agent_local` |
 | model-exposed `external_write` without `prepared_action` | `require prepared_action` |
+| `recommended_permission` on a `read` or `external_write` capability | `may declare recommended_permission only with effect 'write'` |
+| `recommended_permission: without_asking` with a `prepared_action` | `must not recommend` / `its own approval path` |
+| `recommended_permission: without_asking` on an operator-profile role capability | `while bound as operator profile` |
 | model-exposed world write without declared evidence | `declared completion evidence` |
 | model-exposed world write without required idempotency | `execution idempotency` |
 | `declared` evidence without receipts or basis | `requires receipts` / `requires a basis` |

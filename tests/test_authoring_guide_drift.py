@@ -77,6 +77,7 @@ ENUMS: tuple[type[Enum], ...] = (
     capabilities.EffectScope,
     capabilities.DataClass,
     capabilities.CapabilityExposure,
+    capabilities.RecommendedPermission,
     manifest.PluginRuntimeType,
     manifest.PluginScope,
     manifest.ReviewableActionField,

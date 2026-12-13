@@ -1,12 +1,13 @@
 # Python API reference
 
-SDK 0.12.2 exposes the strict schema 6.0 API.
+SDK 0.12.3 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
     __version__,
     PluginManifest, PluginPaths, PluginScope, PluginRuntimeType,
     CapabilityDescriptor, CapabilityEffect, CapabilityExposure,
+    RecommendedPermission,
     CapabilityRequirement, CapabilityInputBinding, CapabilityOutputBinding,
     ResourceBinding, ResourceType, ResourceTypeDescriptor,
     WorldProjectionDescriptor, WorldProviderDescriptor,
@@ -57,6 +58,13 @@ payload = manifest.model_dump(mode="json", exclude_none=True)
 
 Validation is strict: schema version must be `6.0`, top-level extras are
 rejected, and capability/provider/action references are checked together.
+
+A capability may declare `recommended_permission` (`RecommendedPermission.WITHOUT_ASKING` or
+`RecommendedPermission.ASK`, default `None`): the plugin's recommendation, never a grant, for
+whether the agent may act without asking a person. The Host decides (and an administrator may
+later override it per brand). It is allowed only on `effect: "write"` capabilities, and
+`without_asking` is rejected with a `prepared_action` or an operator-profile role binding.
+See [manifest.md](manifest.md) and [capability-authoring.md](capability-authoring.md).
 
 ## Accounts and per-account state
 

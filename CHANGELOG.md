@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.12.3 (unreleased)
+
+Additive: every 0.12.2 manifest keeps validating unchanged; manifest schema `6.0` is unchanged.
+
+### Recommended permission
+
+- Add optional `capability.recommended_permission` (`"without_asking"` or `"ask"`, default
+  `None` = not stated) and export the `RecommendedPermission` type from `nutria_plugin`. It is a
+  plugin recommendation, never a grant: the Host decides whether the agent may act without asking
+  a person, and an administrator may later override it per brand. There is no `safety` field.
+- The field is allowed only on `effect: "write"` capabilities; any value on `read` or
+  `external_write` is rejected. `"without_asking"` is also rejected when the capability declares
+  a `prepared_action` or is bound to a role of an operator profile (those have their own approval
+  path); `"ask"` stays allowed there. Errors name the capability.
+- `model_dump(mode="json")` includes the field (`null` when not stated); dumps that exclude
+  `None` values (`to_file`, the documented signing payload) omit an unstated field, so an
+  unchanged manifest keeps the same canonical payload that way.
+- Update `docs/manifest.md`, `docs/capability-authoring.md`, the plugin authoring guide and the
+  Python API reference; add validation, default and JSON round-trip tests.
+- Bump the package to `0.12.3`; no manifest schema change.
+
 ## 0.12.2 (unreleased)
 
 Additive: all 0.12.1 operation facts and plugin results keep validating unchanged; manifest schema
