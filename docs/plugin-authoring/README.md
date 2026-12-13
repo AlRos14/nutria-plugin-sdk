@@ -361,7 +361,7 @@ failed.
 | `capability.completion` | `evidence`, `receipts`, `basis`, `targets` |
 | `capability.hierarchical_attributes` | parent/children writes: `attribute`, `scopes` (`self`, `selected_children`, `all_children`) |
 | `capability.reviewable_action_id` | only on the delivery capability of a reviewable action |
-| `capability.recommended_permission` | optional recommendation (`without_asking` or `ask`; `RecommendedPermission`); only on `effect: write`, never a grant — the Host decides, section 4.2 |
+| `capability.recommended_permission` | optional recommendation (`without_asking`, `without_asking_when_requested`, or `ask`; `RecommendedPermission`); only on `effect: write`, never a grant — the Host decides, section 4.2 |
 
 ### 4.2 Read or effect
 
@@ -379,12 +379,16 @@ failed.
 basis your provider can really satisfy, never a stronger one.
 
 On a `write` capability you may also declare `capability.recommended_permission`: the plugin's
-recommendation (`without_asking` or `ask`, type `RecommendedPermission`) for whether the agent may act
-without asking a person. It is never a grant: the Host decides, and an administrator will later be able
-to override it per brand. Omit it and the Host treats the capability as before. Recommend
-`without_asking` only for drafts and the plugin's own records; recommend `ask` for moving, renaming,
-deleting, approving, or anything a person would want to confirm. Effects outside the company never use
-it: any value on `read` or `external_write` is rejected, and `without_asking` is rejected with a
+recommendation (`without_asking`, `without_asking_when_requested`, or `ask`, type
+`RecommendedPermission`) for whether the agent may act without asking a person. It is never a
+grant: the Host decides, and an administrator will later be able to override it per brand. Omit
+it and the Host treats the capability as before. Recommend `without_asking` only for free
+internal work such as drafts and the plugin's own records: the agent may act without asking,
+also in scheduled or background work. Recommend `without_asking_when_requested` for anything
+that spends money or provider quota: the agent may act without asking, but only in a turn that
+answers a person's request. Recommend `ask` for moving, renaming, deleting, approving, or
+anything a person would want to confirm. Effects outside the company never use it: any value
+on `read` or `external_write` is rejected, and both without-asking values are rejected with a
 `prepared_action` or an operator-profile role binding, which have their own approval path.
 
 ### 4.3 Argument schemas and data classes

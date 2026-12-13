@@ -76,10 +76,13 @@ class RecommendedPermission(str, Enum):
 
     This is never a grant: the Host decides, and an administrator may later override the
     recommendation per brand. ``None`` on the capability means "not stated"; the Host then
-    treats the capability as it did before this field existed.
+    treats the capability as it did before this field existed. ``without_asking`` covers
+    scheduled or background work too; ``without_asking_when_requested`` covers only a turn
+    answering a person's request.
     """
 
     WITHOUT_ASKING = "without_asking"
+    WITHOUT_ASKING_WHEN_REQUESTED = "without_asking_when_requested"
     ASK = "ask"
 
 
@@ -535,12 +538,19 @@ class CapabilityDescriptor(BaseModel):
                     f"only with effect 'write', not {str(getattr(self.effect, 'value', self.effect))!r}"
                 )
             if (
-                self.recommended_permission == RecommendedPermission.WITHOUT_ASKING
+                self.recommended_permission
+                in (
+                    RecommendedPermission.WITHOUT_ASKING,
+                    RecommendedPermission.WITHOUT_ASKING_WHEN_REQUESTED,
+                )
                 and self.prepared_action is not None
             ):
+                value = str(
+                    getattr(self.recommended_permission, "value", self.recommended_permission)
+                )
                 raise ValueError(
                     f"capability {self.id!r} must not recommend recommended_permission "
-                    "'without_asking' with a prepared_action: a prepared action has "
+                    f"{value!r} with a prepared_action: a prepared action has "
                     "its own approval path"
                 )
         if self.exposure == CapabilityExposure.MODEL and self.non_callable_reason is not None:
