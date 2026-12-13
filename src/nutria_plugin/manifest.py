@@ -554,12 +554,14 @@ class PluginManifest(BaseModel):
                 capability = capability_map.get(capability_id)
                 if capability is None or capability.recommended_permission is None:
                     continue
-                if _enum_value(capability.recommended_permission) == (
-                    RecommendedPermission.WITHOUT_ASKING.value
+                value = _enum_value(capability.recommended_permission)
+                if value in (
+                    RecommendedPermission.WITHOUT_ASKING.value,
+                    RecommendedPermission.WITHOUT_ASKING_WHEN_REQUESTED.value,
                 ):
                     raise ValueError(
                         f"capability {capability_id!r} must not recommend "
-                        "recommended_permission 'without_asking' while bound as "
+                        f"recommended_permission {value!r} while bound as "
                         f"operator profile {profile.id!r} role {role!r}: an operator "
                         "binding has its own approval path"
                     )

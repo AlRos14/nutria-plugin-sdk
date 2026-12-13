@@ -7,14 +7,19 @@ Additive on top of 0.13.0: every 0.13.0 manifest keeps validating unchanged; man
 
 ### Recommended permission
 
-- Add optional `capability.recommended_permission` (`"without_asking"` or `"ask"`, default
-  `None` = not stated) and export the `RecommendedPermission` type from `nutria_plugin`. It is a
-  plugin recommendation, never a grant: the Host decides whether the agent may act without asking
-  a person, and an administrator may later override it per brand. There is no `safety` field.
+- Add optional `capability.recommended_permission` (`"without_asking"`,
+  `"without_asking_when_requested"` or `"ask"`, default `None` = not stated) and export the
+  `RecommendedPermission` type from `nutria_plugin`. It is a plugin recommendation, never a
+  grant: the Host decides whether the agent may act without asking a person, and an
+  administrator may later override it per brand. `"without_asking"` covers scheduled or
+  background work too; `"without_asking_when_requested"` covers only a turn answering a
+  person's request, so recommend it for anything that spends money or provider quota. There is
+  no `safety` field.
 - The field is allowed only on `effect: "write"` capabilities; any value on `read` or
-  `external_write` is rejected. `"without_asking"` is also rejected when the capability declares
-  a `prepared_action` or is bound to a role of an operator profile (those have their own approval
-  path); `"ask"` stays allowed there. Errors name the capability.
+  `external_write` is rejected. `"without_asking"` and `"without_asking_when_requested"` are
+  also rejected when the capability declares a `prepared_action` or is bound to a role of an
+  operator profile (those have their own approval path); `"ask"` stays allowed there. Errors
+  name the capability and the recommended value that was rejected.
 - `model_dump(mode="json")` includes the field (`null` when not stated); dumps that exclude
   `None` values (`to_file`, the documented signing payload) omit an unstated field, so an
   unchanged manifest keeps the same canonical payload that way.

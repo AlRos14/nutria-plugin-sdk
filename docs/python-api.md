@@ -59,11 +59,15 @@ payload = manifest.model_dump(mode="json", exclude_none=True)
 Validation is strict: schema version must be `6.0`, top-level extras are
 rejected, and capability/provider/action references are checked together.
 
-A capability may declare `recommended_permission` (`RecommendedPermission.WITHOUT_ASKING` or
-`RecommendedPermission.ASK`, default `None`): the plugin's recommendation, never a grant, for
-whether the agent may act without asking a person. The Host decides (and an administrator may
-later override it per brand). It is allowed only on `effect: "write"` capabilities, and
-`without_asking` is rejected with a `prepared_action` or an operator-profile role binding.
+A capability may declare `recommended_permission`
+(`RecommendedPermission.WITHOUT_ASKING`, `RecommendedPermission.WITHOUT_ASKING_WHEN_REQUESTED`
+or `RecommendedPermission.ASK`, default `None`): the plugin's recommendation, never a grant,
+for whether the agent may act without asking a person. `WITHOUT_ASKING` covers scheduled or
+background work too; `WITHOUT_ASKING_WHEN_REQUESTED` covers only a turn answering a person's
+request, so recommend it for anything that spends money or provider quota. The Host decides
+(and an administrator may later override it per brand). It is allowed only on
+`effect: "write"` capabilities, and both without-asking values are rejected with a
+`prepared_action` or an operator-profile role binding.
 See [manifest.md](manifest.md) and [capability-authoring.md](capability-authoring.md).
 
 ## Accounts and per-account state

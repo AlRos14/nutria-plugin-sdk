@@ -42,24 +42,29 @@ Every non-read capability declares `completion` explicitly:
 
 ## 2.1 Recommended permission
 
-On an `effect: "write"` capability you may declare `recommended_permission`: `"without_asking"`
-or `"ask"` (the `RecommendedPermission` type). It is only a recommendation — never a grant. The
-Host decides whether the agent may act without asking a person, and an administrator will later
-be able to override the recommendation per brand. Omit it (the default is `None`, not stated)
-and the Host treats the capability as it did before this field existed.
+On an `effect: "write"` capability you may declare `recommended_permission`:
+`"without_asking"`, `"without_asking_when_requested"`, or `"ask"` (the `RecommendedPermission`
+type). It is only a recommendation — never a grant. The Host decides whether the agent may act
+without asking a person, and an administrator will later be able to override the recommendation
+per brand. Omit it (the default is `None`, not stated) and the Host treats the capability as
+it did before this field existed.
 
 Choose the value by what a person would want to confirm:
 
-- `"without_asking"` — drafts and the plugin's own records: saving a draft, updating a label or
-  filter the plugin keeps for itself. Nothing that leaves the plugin's own state.
+- `"without_asking"` — free internal work: drafts and the plugin's own records, saving a
+  draft, updating a label or filter the plugin keeps for itself. Nothing that leaves the
+  plugin's own state. The agent may act without asking a person, also in scheduled or
+  background work.
+- `"without_asking_when_requested"` — anything that spends money or provider quota. The agent
+  may act without asking, but only in a turn that answers a person's request.
 - `"ask"` — moving, renaming, deleting, approving, or anything a person would want to confirm
   before it happens.
 
 Effects outside the company never use it. The field is allowed only on `effect: "write"`: any
-value on a `read` or an `external_write` capability is rejected. `"without_asking"` is also
-rejected when the capability declares a `prepared_action` or is bound to a role of an operator
-profile, because those paths already carry their own approval; declare `"ask"` there if you
-want to state a recommendation at all.
+value on a `read` or an `external_write` capability is rejected. Both without-asking values
+are also rejected when the capability declares a `prepared_action` or is bound to a role of an
+operator profile, because those paths already carry their own approval; declare `"ask"` there
+if you want to state a recommendation at all.
 
 ## 3. Operation facts (what handlers return)
 
@@ -307,4 +312,6 @@ must never contain a secret. `health.interval_seconds` defaults to 900 and is bo
 | `health.tool ... must be a declared capability tool` | Declare a capability with that exact `capability.tool`. |
 | `may declare recommended_permission only with effect 'write'` | Remove `recommended_permission` from `read` and `external_write` capabilities; it is write-only. |
 | `must not recommend recommended_permission 'without_asking' with a prepared_action` | Use `ask`, or omit the recommendation: a prepared action has its own approval path. |
+| `must not recommend recommended_permission 'without_asking_when_requested' with a prepared_action` | Use `ask`, or omit the recommendation: a prepared action has its own approval path. |
 | `must not recommend recommended_permission 'without_asking' while bound as operator profile ...` | Use `ask`, or omit the recommendation: an operator binding has its own approval path. |
+| `must not recommend recommended_permission 'without_asking_when_requested' while bound as operator profile ...` | Use `ask`, or omit the recommendation: an operator binding has its own approval path. |

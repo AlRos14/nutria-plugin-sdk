@@ -118,6 +118,7 @@ def _manifest_with(capability):  # type: ignore[no-untyped-def]
 
 def test_type_is_exported_next_to_the_other_enums() -> None:
     assert RecommendedPermission.WITHOUT_ASKING == "without_asking"
+    assert RecommendedPermission.WITHOUT_ASKING_WHEN_REQUESTED == "without_asking_when_requested"
     assert RecommendedPermission.ASK == "ask"
     assert "RecommendedPermission" in nutria_plugin.__all__
 
@@ -127,7 +128,9 @@ def test_default_is_none_not_stated() -> None:
     assert descriptor.recommended_permission is None
 
 
-@pytest.mark.parametrize("value", ["without_asking", "ask"])
+@pytest.mark.parametrize(
+    "value", ["without_asking", "without_asking_when_requested", "ask"]
+)
 def test_write_capability_accepts_each_value(value: str) -> None:
     descriptor = CapabilityDescriptor.model_validate(
         _write_capability(recommended_permission=value)
@@ -155,7 +158,9 @@ def test_unstated_field_is_null_in_a_plain_dump_and_absent_when_none_is_excluded
 
 
 @pytest.mark.parametrize("effect", ["read", "external_write"])
-@pytest.mark.parametrize("value", ["without_asking", "ask"])
+@pytest.mark.parametrize(
+    "value", ["without_asking", "without_asking_when_requested", "ask"]
+)
 def test_any_value_is_rejected_outside_write(effect: str, value: str) -> None:
     overrides = _write_capability(recommended_permission=value, effect=effect)
     if effect == "read":
@@ -192,9 +197,12 @@ def test_no_safety_field_exists() -> None:
         CapabilityDescriptor.model_validate(_write_capability(safety="safe"))
 
 
-def test_without_asking_is_rejected_with_a_prepared_action() -> None:
+@pytest.mark.parametrize(
+    "value", ["without_asking", "without_asking_when_requested"]
+)
+def test_without_asking_values_are_rejected_with_a_prepared_action(value: str) -> None:
     payload = _write_capability(
-        recommended_permission="without_asking",
+        recommended_permission=value,
         effect_scope="world",
         **_prepared_contracts(),
     )
@@ -202,7 +210,7 @@ def test_without_asking_is_rejected_with_a_prepared_action() -> None:
         CapabilityDescriptor.model_validate(payload)
     message = str(excinfo.value)
     assert "acme.notes.save" in message
-    assert "without_asking" in message
+    assert f"'{value}' with a prepared_action" in message
     assert "prepared_action" in message
 
 
@@ -228,7 +236,9 @@ def test_manifest_without_the_field_loads_and_round_trips() -> None:
     assert PluginManifest.from_json_bytes(restored_bytes) == manifest
 
 
-@pytest.mark.parametrize("value", ["without_asking", "ask"])
+@pytest.mark.parametrize(
+    "value", ["without_asking", "without_asking_when_requested", "ask"]
+)
 def test_manifest_round_trip_keeps_the_recommendation(value: str) -> None:
     manifest = PluginManifest.model_validate(
         _manifest_with(_write_capability(recommended_permission=value))
@@ -257,21 +267,26 @@ def test_older_manifests_without_the_field_load_unchanged(fixture: str) -> None:
     assert all("recommended_permission" not in c for c in excluded["capabilities"])
 
 
-def _operator_manifest(recommendation: str) -> dict:
+def _operator_manifest(recommendation: str, capability_id: str = "wp.theme.write") -> dict:
     path = FIXTURES / "manifest_0_13_wordpress_server.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     for capability in data["capabilities"]:
-        if capability["id"] == "wp.theme.write":
+        if capability["id"] == capability_id:
             capability["recommended_permission"] = recommendation
     return data
 
 
-def test_without_asking_is_rejected_for_an_operator_role_capability() -> None:
+@pytest.mark.parametrize(
+    "value", ["without_asking", "without_asking_when_requested"]
+)
+def test_without_asking_values_are_rejected_for_an_operator_role_capability(
+    value: str,
+) -> None:
     with pytest.raises(ValidationError) as excinfo:
-        PluginManifest.model_validate(_operator_manifest("without_asking"))
+        PluginManifest.model_validate(_operator_manifest(value))
     message = str(excinfo.value)
     assert "wp.theme.write" in message
-    assert "without_asking" in message
+    assert f"'{value}' while bound as operator" in message
     assert "operator" in message
 
 
@@ -281,9 +296,48 @@ def test_ask_is_allowed_for_an_operator_role_capability() -> None:
     assert capability.recommended_permission == "ask"
 
 
-def test_without_asking_is_allowed_when_no_operator_profile_binds_it() -> None:
-    data = copy.deepcopy(_operator_manifest("without_asking"))
+# Every write-effect capability bound by a role of the 0.13 server profile in the
+# fixture (open/write/exec/close/rollback). The read-bound roles are covered by the
+# effect rule instead.
+_WRITE_ROLE_CAPABILITIES = [
+    "wp.session.open",
+    "wp.theme.write",
+    "wp.operator.exec",
+    "wp.session.close",
+    "wp.session.rollback",
+]
+
+
+@pytest.mark.parametrize("value", ["without_asking", "without_asking_when_requested"])
+@pytest.mark.parametrize("capability_id", _WRITE_ROLE_CAPABILITIES)
+def test_without_asking_values_are_rejected_for_every_write_role_capability(
+    value: str, capability_id: str
+) -> None:
+    data = _operator_manifest(value, capability_id)
+    bound = set(data["operator_profiles"][0]["roles"].values())
+    assert capability_id in bound
+    with pytest.raises(ValidationError) as excinfo:
+        PluginManifest.model_validate(data)
+    message = str(excinfo.value)
+    assert capability_id in message
+    assert f"'{value}' while bound as operator" in message
+
+
+@pytest.mark.parametrize("capability_id", _WRITE_ROLE_CAPABILITIES)
+def test_ask_is_allowed_for_every_write_role_capability(capability_id: str) -> None:
+    manifest = PluginManifest.model_validate(_operator_manifest("ask", capability_id))
+    capability = next(c for c in manifest.capabilities if c.id == capability_id)
+    assert capability.recommended_permission == "ask"
+
+
+@pytest.mark.parametrize(
+    "value", ["without_asking", "without_asking_when_requested"]
+)
+def test_without_asking_values_are_allowed_when_no_operator_profile_binds_it(
+    value: str,
+) -> None:
+    data = copy.deepcopy(_operator_manifest(value))
     data["operator_profiles"] = []
     manifest = PluginManifest.model_validate(data)
     capability = next(c for c in manifest.capabilities if c.id == "wp.theme.write")
-    assert capability.recommended_permission == "without_asking"
+    assert capability.recommended_permission == value

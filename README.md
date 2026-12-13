@@ -45,10 +45,13 @@ report provider usage and native prices. The Host attributes costs from the
 owner of the named credential; plugins must not show platform-paid costs in
 user-visible content. See
 [docs/capability-authoring.md](docs/capability-authoring.md#provider-usage-facts).
-SDK 0.13.1 adds optional `capability.recommended_permission` (`without_asking` or `ask`): the
-plugin's recommendation, never a grant, for whether the agent may act without asking a person.
-The Host decides, and an administrator may later override it per brand. It is allowed only on
-`write` capabilities. See [docs/manifest.md](docs/manifest.md#recommended-permission).
+SDK 0.13.1 adds optional `capability.recommended_permission` (`without_asking`,
+`without_asking_when_requested`, or `ask`): the plugin's recommendation, never a grant, for
+whether the agent may act without asking a person. `without_asking` covers scheduled or
+background work too; `without_asking_when_requested` covers only a turn answering a person's
+request, so recommend it for anything that spends money or provider quota. The Host decides,
+and an administrator may later override it per brand. It is allowed only on `write`
+capabilities. See [docs/manifest.md](docs/manifest.md#recommended-permission).
 
 ## Building a plugin
 
