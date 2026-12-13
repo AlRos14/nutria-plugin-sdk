@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.13.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.13.1` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -45,6 +45,10 @@ report provider usage and native prices. The Host attributes costs from the
 owner of the named credential; plugins must not show platform-paid costs in
 user-visible content. See
 [docs/capability-authoring.md](docs/capability-authoring.md#provider-usage-facts).
+SDK 0.13.1 adds optional `capability.recommended_permission` (`without_asking` or `ask`): the
+plugin's recommendation, never a grant, for whether the agent may act without asking a person.
+The Host decides, and an administrator may later override it per brand. It is allowed only on
+`write` capabilities. See [docs/manifest.md](docs/manifest.md#recommended-permission).
 
 ## Building a plugin
 
@@ -53,7 +57,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.13.0
+uv add nutria-plugin==0.13.1
 ```
 
 ## Scaffold and validate

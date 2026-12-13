@@ -71,6 +71,18 @@ class CapabilityExposure(str, Enum):
     ADMIN = "admin"
 
 
+class RecommendedPermission(str, Enum):
+    """A plugin's recommendation for whether the agent may act without asking a person.
+
+    This is never a grant: the Host decides, and an administrator may later override the
+    recommendation per brand. ``None`` on the capability means "not stated"; the Host then
+    treats the capability as it did before this field existed.
+    """
+
+    WITHOUT_ASKING = "without_asking"
+    ASK = "ask"
+
+
 class NonCallableReason(BaseModel):
     """Safe explanation for a graph-visible capability that the model cannot load."""
 
@@ -479,6 +491,10 @@ class CapabilityDescriptor(BaseModel):
     reviewable_action_id: str | None = Field(
         default=None, pattern=r"^[a-z][a-z0-9-]{0,63}$"
     )
+    #: The plugin's recommendation, never a grant, for whether the agent may act without
+    #: asking a person. Allowed only on ``effect: "write"`` capabilities; ``None`` means
+    #: not stated and the Host treats the capability as it did before this field existed.
+    recommended_permission: RecommendedPermission | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -512,6 +528,21 @@ class CapabilityDescriptor(BaseModel):
 
     @model_validator(mode="after")
     def _validate_contract(self) -> "CapabilityDescriptor":
+        if self.recommended_permission is not None:
+            if self.effect != CapabilityEffect.WRITE:
+                raise ValueError(
+                    f"capability {self.id!r} may declare recommended_permission "
+                    f"only with effect 'write', not {str(getattr(self.effect, 'value', self.effect))!r}"
+                )
+            if (
+                self.recommended_permission == RecommendedPermission.WITHOUT_ASKING
+                and self.prepared_action is not None
+            ):
+                raise ValueError(
+                    f"capability {self.id!r} must not recommend recommended_permission "
+                    "'without_asking' with a prepared_action: a prepared action has "
+                    "its own approval path"
+                )
         if self.exposure == CapabilityExposure.MODEL and self.non_callable_reason is not None:
             raise ValueError("model exposure must not declare non_callable_reason")
         if self.exposure != CapabilityExposure.MODEL and self.non_callable_reason is None:

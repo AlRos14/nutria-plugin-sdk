@@ -21,6 +21,7 @@ from .capabilities import (
     CapabilityDescriptor,
     CapabilityEffect,
     CapabilityExposure,
+    RecommendedPermission,
     ResourceType,
     WorldProviderDescriptor,
     _is_artifact_type,
@@ -537,6 +538,31 @@ class PluginManifest(BaseModel):
                 raise ValueError(
                     "operator profiles are invalid: " + "; ".join(violations)
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_operator_recommended_permission(self) -> "PluginManifest":
+        # An operator role binding has its own approval path (the profile grant), so a
+        # capability bound to a role must not recommend acting without asking. Naming the
+        # capability here follows the capability validators; the role/profile identify
+        # the binding that forbids the recommendation.
+        if not self.operator_profiles:
+            return self
+        capability_map = {capability.id: capability for capability in self.capabilities}
+        for profile in self.operator_profiles:
+            for role, capability_id in profile.roles.model_dump().items():
+                capability = capability_map.get(capability_id)
+                if capability is None or capability.recommended_permission is None:
+                    continue
+                if _enum_value(capability.recommended_permission) == (
+                    RecommendedPermission.WITHOUT_ASKING.value
+                ):
+                    raise ValueError(
+                        f"capability {capability_id!r} must not recommend "
+                        "recommended_permission 'without_asking' while bound as "
+                        f"operator profile {profile.id!r} role {role!r}: an operator "
+                        "binding has its own approval path"
+                    )
         return self
 
     @model_validator(mode="after")
