@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nutria-plugin"
-version = "0.13.1"
+version = "0.14.0"
 description = "SDK for building, validating, signing, and packaging Nutria plugins"
 readme = "README.md"
 license = {text = "MIT"}
@@ -25,7 +25,9 @@ Repository = "https://github.com/AlRos14/nutria-plugin-sdk"
 Changelog = "https://github.com/AlRos14/nutria-plugin-sdk/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+http = ["httpx>=0.27,<1"]
 dev = [
+    "httpx>=0.27,<1",
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
@@ -47,6 +49,7 @@ target-version = "py311"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.27,<1",
     "pytest>=9.0.2",
     "pytest-asyncio>=1.3.0",
     "ruff>=0.8",

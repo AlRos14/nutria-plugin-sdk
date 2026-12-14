@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.13.1** (manifest schema `6.0`).
+**Last verified against SDK 0.14.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -362,6 +362,7 @@ failed.
 | `capability.hierarchical_attributes` | parent/children writes: `attribute`, `scopes` (`self`, `selected_children`, `all_children`) |
 | `capability.reviewable_action_id` | only on the delivery capability of a reviewable action |
 | `capability.recommended_permission` | optional recommendation (`without_asking`, `without_asking_when_requested`, or `ask`; `RecommendedPermission`); only on `effect: write`, never a grant — the Host decides, section 4.2 |
+| `capability.transmission` | optional `TransmissionContract`: `local` or `mediated` along declared routes (`TransmissionRoute`, `TransmissionField`); omitted means legacy unknown, not `local`, section 4.2.1 |
 
 ### 4.2 Read or effect
 
@@ -390,6 +391,76 @@ answers a person's request. Recommend `ask` for moving, renaming, deleting, appr
 anything a person would want to confirm. Effects outside the company never use it: any value
 on `read` or `external_write` is rejected, and both without-asking values are rejected with a
 `prepared_action` or an operator-profile role binding, which have their own approval path.
+
+### 4.2.1 Transmission contracts
+
+`src/nutria_plugin/transmissions.py::TransmissionContract`. A capability may declare where
+its data goes by declaring a transmission contract instead of leaving the boundary to be
+inferred from provider names. The SDK validates the declaration only; declaring a route
+is not itself a transport, and no vendor name belongs in it.
+
+```json
+"transmission": {
+  "mode": "mediated",
+  "routes": [{
+    "id": "notes.read",
+    "receiver": "notes.service",
+    "protocol": "https",
+    "phases": ["read"],
+    "fields": [{"name": "note_id", "source": "argument"}]
+  }]
+}
+```
+
+| Field | Contract |
+|---|---|
+| `transmission.mode` | `local` or `mediated`; required when `transmission` is present |
+| `transmission.routes` | `TransmissionRoute` list, default empty, at most `MAX_TRANSMISSION_ROUTES` (32); `local` requires no routes, `mediated` requires at least one, and route ids must not repeat |
+| `transmission.routes.id` | lowercase stable slug with dots, hyphens and underscores, at most 96 characters |
+| `transmission.routes.receiver` | same slug form; a symbolic receiver, never a URL |
+| `transmission.routes.protocol` | `https`, `mcp`, `smtp`, `imap`, `ssh`, `cli` or `public_web` |
+| `transmission.routes.phases` | non-empty list of `read`, `preview`, `execute` or `maintenance`, no duplicates |
+| `transmission.routes.fields` | `TransmissionField` list, required in every route; an empty list explicitly declares no fields on that route |
+| `transmission.routes.max_calls` | strict integer from 1 to 128, default 1 |
+| `fields.name` | safe ASCII identifier allowing dots, hyphens and underscores; unique in its route |
+| `fields.source` | `argument`, `resource`, `artifact`, `state`, `setting`, `credential`, `constant`, `derived` or `response` |
+| `fields.required` | strict boolean, default true |
+| `fields.binding` | optional identifier in the same syntax, uppercase included for environment-variable style keys; a name only, never a value |
+
+Unknown keys are rejected at contract, route and field level. Phases must agree with the
+capability effect: a `read` capability declares no `preview` or `execute` phase, a
+write capability declares no `read` phase, and a `preview` phase requires a
+`prepared_action` or `reviewable_action_id`. Transmission field names are not checked
+against `capability.inputs`, which may still be incomplete while authoring.
+
+Omit `capability.transmission` for a legacy manifest: the value stays unknown rather than
+being read as `local`, and package writing that excludes `None` values keeps the
+serialized manifest unchanged.
+
+For a mediated operation, send the route id and only the data fields needed for that
+step over the private channel. The Host controls account, recipient, credentials,
+policy revision and final transmission. The adapter must handle refusal as a terminal
+result for that invocation. Never retry by opening a connection. Local operations
+need no channel and run without network access under a supporting Host.
+
+```python
+from nutria_plugin.broker import exchange_async
+
+async def read_note(note_id):
+    return await exchange_async("notes.read", {"note_id": note_id})
+```
+
+A route declaration requires a matching implementation in the Host transport. A typed
+contract alone provides no network access. Include files, previously stored resources,
+credentials, retries, previews and secondary receivers in the review. The SDK has no
+central policy cache. Update the Host before installing these packages.
+
+A credential field must bind a declared package secret. Keep its value out of the
+request data. The optional HTTP extra includes synchronous and asynchronous HTTPX
+transports in the broker_http module for HTTP requests. Each request carries the method,
+full URL, ordered header pairs and base64 body to the Host for a fresh decision.
+Set automatic redirects and environment proxies off. Use a separate route for
+another receiver. Never use an ordinary client when the broker refuses.
 
 ### 4.3 Argument schemas and data classes
 
@@ -873,6 +944,7 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `validate_plugin_dir(dir)` | manifest and files are valid |
 | `check_prepared_preview(capability, input_schema, requested, snapshot)` | preview is the exact re-executable call (returns violation codes) |
 | `PREVIEW_CONFORMANCE_VECTORS`, `RECEIPT_CONFORMANCE_VECTORS`, `ARTIFACT_OUTPUT_CONFORMANCE_VECTORS` | shared preview, receipt and artifact-output cases both sides run |
+| `TRANSMISSION_CONFORMANCE_VECTORS` | shared transmission cases, including the legacy capability without `capability.transmission`; each case states whether `CapabilityDescriptor` validation accepts it |
 | `ArtifactDescriptor`, `ArtifactPayload`, `artifact_descriptor(value)` | validate and strip content from a descriptor |
 | `read_artifact_argument(value, spec)` | strictly decode and check bytes, `sha256`, `byte_size`, `max_bytes`, and `media_types` before an effect |
 | `read_artifact_arguments(values, spec)` | the same checks over a list-valued input, plus `max_items` and `max_total_bytes` |
@@ -966,7 +1038,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.13.1,<0.14`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.14.0,<0.15`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1039,7 +1111,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.13.1,<0.14` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.14.0,<0.15` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, and level-2 operator profiles. SDK 0.13.1 accepts
+accounts, connection health, and level-2 operator profiles. SDK 0.14.0 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -36,6 +36,8 @@ Each capability declares:
 - `effect_scope`: `agent_local`, `internal_state`, `lifecycle`, or `world` (where the effect lands);
 - optional `recommended_permission`: `without_asking`, `without_asking_when_requested`, or
   `ask` (see below);
+- optional `transmission`: a `TransmissionContract` declaring whether the capability is
+  `local` or `mediated` along declared routes (see below);
 - concrete `tool` and optional `connection_id`;
 - typed `inputs`, `consumes`, and `produces` bindings, each carrying a `data_class`;
 - required `requirements.authority` and `requirements.audience`, plus resolved
@@ -95,6 +97,59 @@ approval path; `"ask"` stays allowed there.
 `None` values — `to_file`, and the signing payload in the Python API documentation — omit an
 unstated field, so an unchanged manifest keeps the same canonical payload that way; a hash
 computed over a plain dump without excluding `None` does gain the `null` field.
+
+### Transmission contract
+
+`src/nutria_plugin/transmissions.py::TransmissionContract` declares where a capability
+sends or receives data. It is declaration data in the manifest, not a transport: the SDK
+validates the declaration and performs no transmission itself. Declaring the boundary in
+the capability contract means a reader does not have to infer it from provider or vendor
+names, which the SDK never carries.
+
+| Field | Contract |
+|---|---|
+| `transmission.mode` | `local` (no routes) or `mediated` (at least one route); required when `transmission` is present |
+| `transmission.routes` | list of `TransmissionRoute`, default empty, at most `MAX_TRANSMISSION_ROUTES` (32); a `local` contract must have none, a `mediated` contract must have at least one |
+
+Each route:
+
+| Field | Contract |
+|---|---|
+| `transmission.routes.id` | stable lowercase slug, `^[a-z][a-z0-9_.-]{0,95}$` (at most 96 characters); unique within the contract |
+| `transmission.routes.receiver` | same slug form; a symbolic receiver name, never a URL or address (no scheme, slash or `@`) |
+| `transmission.routes.protocol` | `https`, `mcp`, `smtp`, `imap`, `ssh`, `cli` or `public_web` |
+| `transmission.routes.phases` | non-empty list of `read`, `preview`, `execute` or `maintenance`; at most `MAX_TRANSMISSION_PHASES_PER_ROUTE` (4), no duplicates |
+| `transmission.routes.fields` | list of `TransmissionField`, required in every route and at most `MAX_TRANSMISSION_FIELDS_PER_ROUTE` (128); an empty list explicitly declares that the route carries no declared fields |
+| `transmission.routes.max_calls` | strict integer from 1 to 128, default 1; booleans, floats and strings are rejected |
+
+Each field:
+
+| Field | Contract |
+|---|---|
+| `name` | safe ASCII identifier, `^[A-Za-z_][A-Za-z0-9_.-]{0,127}$`; unique within its route |
+| `source` | `argument`, `resource`, `artifact`, `state`, `setting`, `credential`, `constant`, `derived` or `response` |
+| `required` | strict boolean, default `true`; numbers and strings are rejected |
+| `binding` | optional identifier in the same syntax as `name`, including uppercase setting and credential names (for example an environment-variable key); a name only, never a value |
+
+Unknown keys are rejected at every level, so no untyped extension data can ride along in
+the declaration. Route ids, phases and field names must not repeat.
+
+Phase and effect must agree, checked on the capability that carries the contract:
+
+- a `read` capability must not declare a `preview` or `execute` transmission phase;
+- a `write` or `external_write` capability must not declare a `read` transmission phase;
+- a `preview` transmission phase requires the capability to declare a `prepared_action`
+  or a `reviewable_action_id`.
+
+Transmission field names are **not** checked against the capability `inputs`: inputs are
+often incomplete while a manifest is being authored, and the transmission declaration
+stands on its own. Existing effect, permission and completion rules are unchanged.
+
+Omitting `transmission` means not stated: the capability is treated as legacy unknown,
+not as `local`. As with `recommended_permission`, `model_dump(mode="json")` includes the
+field (`null` when not stated), while dumps that exclude `None` values — `to_file` and
+the signing payload — omit an unstated field, so an unchanged manifest keeps the same
+canonical payload that way.
 
 ### Completion contract
 
@@ -157,6 +212,12 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | model-exposed world write without declared evidence | `declared completion evidence` |
 | model-exposed world write without required idempotency | `execution idempotency` |
 | `declared` evidence without receipts or basis | `requires receipts` / `requires a basis` |
+| `local` transmission with routes | `local transmission must not declare routes` |
+| `mediated` transmission without routes | `mediated transmission requires at least one route` |
+| repeated transmission route id, phase or field name | `must not repeat` / `must not contain duplicates` |
+| `read` capability with a `preview` or `execute` transmission phase | `preview or execute phases` |
+| `write`/`external_write` capability with a `read` transmission phase | `transmission read phase` |
+| `preview` transmission phase without `prepared_action`/`reviewable_action_id` | `preview phase requires a prepared_action or reviewable_action_id` |
 | input/output without `data_class`, or legacy `sensitivity` | `data_class` / `sensitivity` |
 | skill frontmatter with `triggers` (or any unknown key) | `triggers` |
 | reviewable action referencing unknown or mis-typed capabilities | existing reviewable errors |
@@ -349,3 +410,5 @@ ranges.
 uv run nutria-plugin validate .
 uv run nutria-plugin pack . --output dist/plugin.zip
 ```
+
+A transmission credential binding must name one of the package secrets. The Host selects the authorized account and resolves the credential before transmission.

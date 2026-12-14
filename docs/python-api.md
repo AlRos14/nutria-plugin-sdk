@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.13.1 exposes the strict schema 6.0 API.
+SDK 0.14.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -287,3 +287,21 @@ fact = provider_usage(
 settings key and scalar metadata. Usage is observational, not a mutation or receipt. The Host decides who
 pays from the owner of the named credential; plugins must not show platform-paid costs in user-visible
 content. See [capability-authoring.md](capability-authoring.md#provider-usage-facts).
+
+## Transmissions
+
+`TransmissionContract`, `TransmissionRoute` and `TransmissionField` describe each
+capability's communication surface. The broker module exposes synchronous `exchange`
+and asynchronous `exchange_async`. Each takes a symbolic route id and a dictionary
+of JSON data fields. The result is a dictionary from the Host. A missing channel,
+refusal or invalid frame raises `TransmissionError`. A broken channel must not be
+reused. The transport uses a four-byte network-order payload length followed by
+one UTF-8 JSON object, bounded at 48 MiB. Duplicate keys and nonfinite numbers
+are invalid. There is no network fallback.
+
+The optional `http` extra supplies HTTPX for `nutria_plugin.broker_http.HostTransport`
+and `AsyncHostTransport`. Each takes one route id. Use with `trust_env=False` and
+`follow_redirects=False`. The Host receives `method`, `url`, `headers` as ordered
+pairs and `body_base64`. It returns `status`, header pairs and a base64 body with
+the corresponding content encoding. A credential binding must name one of the
+manifest's declared secret keys.

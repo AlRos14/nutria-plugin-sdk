@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0
+
+- Schema 6.0 gains an optional transmission contract per capability. Declare local work or
+  name each external receiver, protocol, phase, call budget and the source of each field.
+  Older manifests retain unknown transmission status. Upgrade the Host before installing
+  packages with this field. The contract does not grant data access.
+- The broker module exchanges structured requests with the Host over an inherited descriptor.
+  Providers must stop on refusal or loss of the channel. The SDK opens no network connection.
+- Read operations retain their read authorization path. Writes and previews retain all
+  existing approval and receipt requirements. See the [authoring guide](docs/plugin-authoring/README.md).
+
 ## 0.13.1
 
 Additive on top of 0.13.0: every 0.13.0 manifest keeps validating unchanged; manifest schema

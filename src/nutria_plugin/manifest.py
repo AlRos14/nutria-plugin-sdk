@@ -401,7 +401,13 @@ class PluginManifest(BaseModel):
             ResourceType.ARTIFACT.value,
             ResourceType.PREPARED_ACTION.value,
         }
+        declared_credentials = set(self.required_secrets + self.optional_secrets)
         for capability in self.capabilities:
+            if capability.transmission:
+                for route in capability.transmission.routes:
+                    for field in route.fields:
+                        if field.source == "credential" and field.binding not in declared_credentials:
+                            raise ValueError("transmission credential must bind a declared secret")
             if not capability.connection_id:
                 continue
             available_types = provider_resource_types.get(capability.connection_id, set())

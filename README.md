@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.13.1` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.14.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -53,6 +53,11 @@ request, so recommend it for anything that spends money or provider quota. The H
 and an administrator may later override it per brand. It is allowed only on `write`
 capabilities. See [docs/manifest.md](docs/manifest.md#recommended-permission).
 
+SDK 0.14.0 adds optional `capability.transmission` declarations for local work and
+Host-mediated requests. Each route names a receiver, protocol, phases, field origins and
+a call limit. A supporting Host enforces policy before transmission. Install that Host
+before deploying new manifests. See the [broker API](docs/python-api.md#transmissions).
+
 ## Building a plugin
 
 Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
@@ -60,7 +65,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.13.1
+uv add nutria-plugin==0.14.0
 ```
 
 ## Scaffold and validate

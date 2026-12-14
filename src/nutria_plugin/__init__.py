@@ -34,6 +34,10 @@ Signing:
 
 Operation facts:
     OperationFacts, ProviderUsageFact, extract_operation_facts, provider_usage
+
+Transmissions:
+    TransmissionContract, TransmissionRoute, TransmissionField,
+    TRANSMISSION_CONFORMANCE_VECTORS
 """
 
 import tomllib
@@ -64,6 +68,19 @@ from .capabilities import (
     ResourceTypeDescriptor,
     WorldProjectionDescriptor,
     WorldProviderDescriptor,
+)
+from .transmissions import (
+    MAX_TRANSMISSION_FIELDS_PER_ROUTE,
+    MAX_TRANSMISSION_PHASES_PER_ROUTE,
+    MAX_TRANSMISSION_ROUTES,
+    TRANSMISSION_CONFORMANCE_VECTORS,
+    TransmissionContract,
+    TransmissionField,
+    TransmissionMode,
+    TransmissionPhase,
+    TransmissionProtocol,
+    TransmissionRoute,
+    TransmissionSource,
 )
 from .conversation_scope import (
     CONVERSATION_CONTACT,
@@ -323,7 +340,7 @@ from .operation_facts import (
 )
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.13.1"
+_FALLBACK_VERSION = "0.14.0"
 
 
 def _source_checkout_version() -> str | None:
@@ -633,4 +650,16 @@ __all__ = [
     # Skills
     "SkillFrontmatter",
     "parse_skill_frontmatter",
+    # Transmissions
+    "MAX_TRANSMISSION_FIELDS_PER_ROUTE",
+    "MAX_TRANSMISSION_PHASES_PER_ROUTE",
+    "MAX_TRANSMISSION_ROUTES",
+    "TRANSMISSION_CONFORMANCE_VECTORS",
+    "TransmissionContract",
+    "TransmissionField",
+    "TransmissionMode",
+    "TransmissionPhase",
+    "TransmissionProtocol",
+    "TransmissionRoute",
+    "TransmissionSource",
 ]

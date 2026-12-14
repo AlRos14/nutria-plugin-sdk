@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .domains import is_valid_domain, normalize_domains
 from .hierarchy import HierarchicalAttributeDescriptor
+from .transmissions import TransmissionContract
 
 
 _RESOURCE_TYPE_PATTERN = r"^[a-z][a-z0-9_.-]{0,127}$"
@@ -498,6 +499,9 @@ class CapabilityDescriptor(BaseModel):
     #: asking a person. Allowed only on ``effect: "write"`` capabilities; ``None`` means
     #: not stated and the Host treats the capability as it did before this field existed.
     recommended_permission: RecommendedPermission | None = None
+    #: Optional transmission contract. ``None`` means not stated (legacy
+    #: unknown); dumps excluding ``None`` values omit it, as before it existed.
+    transmission: TransmissionContract | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -552,6 +556,33 @@ class CapabilityDescriptor(BaseModel):
                     f"capability {self.id!r} must not recommend recommended_permission "
                     f"{value!r} with a prepared_action: a prepared action has "
                     "its own approval path"
+                )
+        if self.transmission is not None:
+            phases = {
+                phase
+                for route in self.transmission.routes
+                for phase in route.phases
+            }
+            if self.effect == CapabilityEffect.READ:
+                if phases & {"preview", "execute"}:
+                    raise ValueError(
+                        f"capability {self.id!r} is a read capability and must not "
+                        "declare transmission preview or execute phases"
+                    )
+            elif "read" in phases:
+                raise ValueError(
+                    f"capability {self.id!r} is a write capability and must not "
+                    "declare a transmission read phase"
+                )
+            if (
+                "preview" in phases
+                and self.prepared_action is None
+                and not self.reviewable_action_id
+            ):
+                raise ValueError(
+                    f"capability {self.id!r} declares a transmission preview phase "
+                    "without a prepared_action or reviewable_action_id: a preview "
+                    "phase requires a prepared_action or reviewable_action_id"
                 )
         if self.exposure == CapabilityExposure.MODEL and self.non_callable_reason is not None:
             raise ValueError("model exposure must not declare non_callable_reason")
