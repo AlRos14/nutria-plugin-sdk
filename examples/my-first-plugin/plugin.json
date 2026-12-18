@@ -61,5 +61,21 @@
       ]
     }
   ],
+  "task_types": [
+    {
+      "id": "my_first_plugin.health_check",
+      "label": {
+        "es": "Comprobación de salud",
+        "en": "Health check"
+      },
+      "description": "Check that the plugin connection is working.",
+      "recommended_power": "habitual",
+      "covers": {
+        "capabilities": [
+          "my-first-plugin.health.read"
+        ]
+      }
+    }
+  ],
   "tags": []
 }

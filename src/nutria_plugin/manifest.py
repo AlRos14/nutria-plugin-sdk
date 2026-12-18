@@ -314,6 +314,65 @@ class AccountsSpec(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+RecommendedPower = Literal["habitual", "alta", "maxima"]
+
+
+class TaskTypeCoverage(BaseModel):
+    """Capabilities of this manifest covered by one task type."""
+
+    capabilities: List[str] = Field(..., min_length=1)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("capabilities")
+    @classmethod
+    def _validate_capabilities(cls, value: List[str]) -> List[str]:
+        for capability_id in value:
+            if not re.fullmatch(r"^[a-z][a-z0-9_.-]{0,127}$", capability_id):
+                raise ValueError(
+                    f"task type coverage capability {capability_id!r} must be a "
+                    "stable lowercase capability id"
+                )
+        return value
+
+
+class TaskTypeDescriptor(BaseModel):
+    """A kind of work a plugin declares, with its recommended power tier.
+
+    The plugin only suggests a tier; central approves it and the client chooses. Reading a
+    task type never authorizes a charge.
+    """
+
+    id: str = Field(
+        ...,
+        pattern=r"^[a-z][a-z0-9_]{0,63}\.[a-z][a-z0-9_]{0,63}$",
+        description=(
+            "Fully qualified <plugin_id with '-' replaced by '_'>.<slug>; "
+            "the slug matches [a-z][a-z0-9_]{0,63}."
+        ),
+    )
+    label: Dict[str, str] = Field(..., min_length=1)
+    description: str = Field(..., min_length=1, max_length=500)
+    recommended_power: RecommendedPower
+    covers: TaskTypeCoverage
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: Dict[str, str]) -> Dict[str, str]:
+        if "es" not in value and "en" not in value:
+            raise ValueError("task type label must include 'es' or 'en'")
+        for locale, text in value.items():
+            if not locale.strip():
+                raise ValueError("task type label locale keys must not be empty")
+            if not 1 <= len(text) <= 80:
+                raise ValueError(
+                    f"task type label {locale!r} must be 1..80 characters"
+                )
+        return value
+
+
 class PluginManifest(BaseModel):
     """Manifest stored in plugin.json — the single source of truth for plugin metadata."""
 
@@ -334,6 +393,10 @@ class PluginManifest(BaseModel):
     capabilities: List[CapabilityDescriptor] = Field(..., min_length=1)
     world_providers: List[WorldProviderDescriptor] = Field(..., min_length=1)
     tags: List[str] = Field(default_factory=list)
+    #: Optional kinds of work this plugin declares, so a client can pick a power tier per
+    #: task type. ``None`` (the default) is not stated; dumps excluding ``None`` values
+    #: omit it, so older manifests serialize and sign identically.
+    task_types: List[TaskTypeDescriptor] | None = None
     reviewable_actions: List[ReviewableActionContract] = Field(default_factory=list)
     operator_profiles: List[OperatorProfile] = Field(default_factory=list)
     admin_extensions: List[PluginAdminExtension] = Field(default_factory=list)
@@ -531,6 +594,50 @@ class PluginManifest(BaseModel):
                     raise ValueError(
                         "reviewable_action_id may only be declared on the action execution capability"
                     )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_task_types(self) -> "PluginManifest":
+        if self.task_types is None:
+            return self
+        if not self.task_types:
+            raise ValueError("task_types must not be empty; omit the field or use null")
+        capability_ids = {capability.id for capability in self.capabilities}
+        prefix = self.id.replace("-", "_")
+        seen_task_type_ids: set[str] = set()
+        covered_by: dict[str, str] = {}
+        for task_type in self.task_types:
+            if task_type.id in seen_task_type_ids:
+                raise ValueError(
+                    f"task_types must not contain duplicate IDs: {task_type.id!r}"
+                )
+            seen_task_type_ids.add(task_type.id)
+            type_prefix = task_type.id.split(".", 1)[0]
+            if type_prefix != prefix:
+                raise ValueError(
+                    f"task type {task_type.id!r} must use prefix {prefix!r} for "
+                    f"plugin {self.id!r}"
+                )
+            seen_capabilities: set[str] = set()
+            for capability_id in task_type.covers.capabilities:
+                if capability_id in seen_capabilities:
+                    raise ValueError(
+                        f"task type {task_type.id!r} covers capability "
+                        f"{capability_id!r} more than once"
+                    )
+                seen_capabilities.add(capability_id)
+                if capability_id not in capability_ids:
+                    raise ValueError(
+                        f"task type {task_type.id!r} covers unknown or foreign "
+                        f"capability {capability_id!r} not declared in this manifest"
+                    )
+                if capability_id in covered_by:
+                    raise ValueError(
+                        f"capability {capability_id!r} is covered by more than one "
+                        f"task type: {covered_by[capability_id]!r} and "
+                        f"{task_type.id!r}"
+                    )
+                covered_by[capability_id] = task_type.id
         return self
 
     @model_validator(mode="after")

@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, and level-2 operator profiles. SDK 0.14.0 accepts
+accounts, connection health, task types, and level-2 operator profiles. SDK 0.15.0 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -18,7 +18,7 @@ exactly schema `6.0`; older schemas and unknown fields fail validation.
 | `world_providers` | At least one typed provider |
 
 Optional fields include `default_scope`, `paths`, `required_secrets`,
-`optional_secrets`, `remote_endpoints`, `tags`, `reviewable_actions`,
+`optional_secrets`, `remote_endpoints`, `tags`, `task_types`, `reviewable_actions`,
 `operator_profiles`, `admin_extensions`, `admin_flows`, `accounts`, `health`, `mcp_server_entry`,
 `homepage`, `license`, and `signature`. A `compatibility` field is not part of schema 6.0.
 
@@ -226,10 +226,54 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | operator layer window above the layer ceiling | `OPERATOR_PROFILE_INVALID_LAYER_WINDOW` |
 | operator role naming a capability not in the manifest | `OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY` |
 | operator layer config for an unsupported layer | `OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED` |
+| duplicate task type id | `must not contain duplicate IDs` |
+| task type id prefix not matching the declaring manifest id | `must use prefix` |
+| task type covering an unknown or foreign capability | `unknown or foreign capability` |
+| capability covered by more than one task type | `more than one task type` |
+| empty `task_types` list | `task_types must not be empty` |
+| task type label without `es` or `en` | `must include 'es' or 'en'` |
+| task type `recommended_power` outside the three tiers | `recommended_power` |
 
 Model-exposed `external_write` capabilities also declare `prepared_action`,
 `idempotency` and `completion`. Reviewable delivery capabilities are instead
 host-only and are linked through `reviewable_action_id`.
+
+## Task types and power tiers
+
+`manifest.task_types` is optional (default `None` = not stated). It lets a plugin declare the
+kinds of work it does so a client can pick a power tier per task type. The plugin only
+**suggests** a tier; central approves it and the client chooses. Reading `task_types` never
+authorizes a charge, and an unmarked capability or legacy plugin defaults to Habitual.
+
+```json
+"task_types": [
+  {
+    "id": "brand_studio.piece_with_product",
+    "label": {"es": "Pieza con producto", "en": "Product piece"},
+    "description": "Composition, creative direction, packaging check.",
+    "recommended_power": "maxima",
+    "covers": {"capabilities": ["brand_studio.image.place_product"]}
+  }
+]
+```
+
+| Field | Contract |
+|---|---|
+| `task_types[].id` | fully qualified `<plugin_id with "-" replaced by "_">.<slug>`, slug `^[a-z][a-z0-9_]{0,63}$`; the prefix must match the declaring manifest's `id`; unique in the manifest |
+| `task_types[].label` | locale to text map, at least one entry, values 1–80 characters; `es` or `en` must be present |
+| `task_types[].description` | 1–500 characters |
+| `task_types[].recommended_power` | `habitual`, `alta` or `maxima` (`RecommendedPower`) |
+| `task_types[].covers` | `TaskTypeCoverage` with `capabilities`, at least one entry, each the `id` of a capability declared in this manifest |
+
+Every covered capability must exist in the same manifest; a foreign or unknown id is rejected
+naming it. A capability may be covered by at most one task type, and task type ids must not
+repeat. An empty list is rejected: omit `task_types` or use `null`. Unknown keys are rejected
+on both the descriptor and its coverage.
+
+Omitting `task_types` keeps the manifest's canonical signing payload unchanged:
+`model_dump(mode="json")` includes the field (`null` when not stated), while dumps that
+exclude `None` values (`to_file` and the documented signing payload) omit it. Upgrade the
+Host before installing packages with this field.
 
 ## World provider descriptor
 

@@ -69,6 +69,8 @@ NESTED_MODELS: tuple[type[BaseModel], ...] = (
     hierarchy.HierarchicalAttributeDescriptor,
     operation_facts.TargetFact,
     operation_facts.ProviderUsageFact,
+    manifest.TaskTypeDescriptor,
+    manifest.TaskTypeCoverage,
     skills.SkillFrontmatter,
 )
 
@@ -96,6 +98,7 @@ LITERALS: tuple[Any, ...] = (
     capabilities.CompletionBasis,
     health.ConnectionHealthState,
     manifest.AccountMode,
+    manifest.RecommendedPower,
     operation_facts.ProviderOutcome,
     operation_facts.MutationFact,
     operation_facts.VerificationFact,

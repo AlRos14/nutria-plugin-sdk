@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.14.0** (manifest schema `6.0`).
+**Last verified against SDK 0.15.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -93,6 +93,7 @@ connection file, so for an MCP plugin change `runtime_types` and add the files b
 | `manifest.capabilities` | at least one, section 4 |
 | `manifest.world_providers` | at least one, section 4.6 |
 | `manifest.tags` | free strings |
+| `manifest.task_types` | optional kinds of work with recommended power tiers, section 4.9 |
 | `manifest.reviewable_actions` | customer-message style delivery, section 5.7 |
 | `manifest.operator_profiles` | level-2 server domains, section 4.8 |
 | `manifest.admin_extensions`, `manifest.admin_flows` | section 9 |
@@ -659,6 +660,51 @@ re-validates the bound profile (no `model_construct` or validator bypass).
 `structural_fingerprint(profile)` is the grant hash that ignores settings values;
 `bound_fingerprint(bound)` is the effective profile hash.
 
+### 4.9 Task types and power tiers
+
+`manifest.task_types` is optional and defaults to `None` (not stated). A plugin may declare the
+kinds of work it does so a client can pick a power tier per task type. Each entry is a
+`TaskTypeDescriptor` with `covers` as a `TaskTypeCoverage`. For example, a `brand-studio` plugin
+with two task types covering different capabilities:
+
+```json
+"task_types": [
+  {
+    "id": "brand_studio.piece_with_product",
+    "label": {"es": "Pieza con producto", "en": "Product piece"},
+    "description": "Composition, creative direction, packaging check.",
+    "recommended_power": "maxima",
+    "covers": {"capabilities": ["brand_studio.image.place_product"]}
+  },
+  {
+    "id": "brand_studio.brand_kit",
+    "label": {"es": "Kit de marca", "en": "Brand kit"},
+    "description": "Build a brand kit from the source documents.",
+    "recommended_power": "alta",
+    "covers": {"capabilities": ["brand_studio.brand_kit.compose"]}
+  }
+]
+```
+
+| Field | Contract |
+|---|---|
+| `id` | fully qualified `<plugin_id with "-" replaced by "_">.<slug>`; slug `^[a-z][a-z0-9_]{0,63}$`; the prefix must match the declaring manifest's `id`; unique in the manifest |
+| `label` | locale to text map, at least one entry, values 1–80 characters; `es` or `en` must be present |
+| `description` | 1–500 characters |
+| `recommended_power` | `habitual`, `alta` or `maxima` (`RecommendedPower`) |
+| `covers` | `TaskTypeCoverage` with `capabilities`, at least one entry, each the `id` of a capability declared in this manifest |
+
+Every covered capability must exist in the same manifest; a foreign or unknown id is rejected
+naming it. A capability may be covered by at most one task type (ambiguous coverage is rejected),
+and an empty `task_types` list is rejected: omit the field or use `null`. Unknown keys are
+rejected on the descriptor and coverage.
+
+The plugin only **suggests** a tier: central approves the recommendation and the client chooses.
+Reading `task_types` never authorizes a charge, and an unmarked capability or legacy plugin
+defaults to Habitual. Omitting `task_types` keeps the manifest's canonical signing payload
+unchanged; dumps that exclude `None` values (`to_file` and the documented signing payload) omit
+it. Upgrade the Host before installing packages with this field.
+
 ## 5. Preview → approval → execute → receipt
 
 (`Host:docs/adr/0005-prepared-action-exact-effect.md`, `Host:src/ai/tools/prepared_actions.py`,
@@ -1038,7 +1084,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.14.0,<0.15`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.15.0,<0.16`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1084,8 +1130,9 @@ restart the API if you installed by CLI while it was running (to verify whether 
 your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml`; check its
 pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, one
 that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11, and
-one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12, and one
-that declares `capability.recommended_permission` needs the Host on SDK 0.13.1; upgrade
+one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12, one
+that declares `capability.recommended_permission` needs the Host on SDK 0.13.1, and one that
+declares `manifest.task_types` needs the Host on SDK 0.15.0; upgrade
 the Host before releasing that plugin.
 
 ### 11.3 Live-test checklist
@@ -1111,7 +1158,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.14.0,<0.15` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.15.0,<0.16` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

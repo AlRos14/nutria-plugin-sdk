@@ -1,11 +1,12 @@
 # Python API reference
 
-SDK 0.14.0 exposes the strict schema 6.0 API.
+SDK 0.15.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
     __version__,
     PluginManifest, PluginPaths, PluginScope, PluginRuntimeType,
+    TaskTypeDescriptor, TaskTypeCoverage, RecommendedPower,
     CapabilityDescriptor, CapabilityEffect, CapabilityExposure,
     RecommendedPermission,
     CapabilityRequirement, CapabilityInputBinding, CapabilityOutputBinding,
@@ -69,6 +70,14 @@ request, so recommend it for anything that spends money or provider quota. The H
 `effect: "write"` capabilities, and both without-asking values are rejected with a
 `prepared_action` or an operator-profile role binding.
 See [manifest.md](manifest.md) and [capability-authoring.md](capability-authoring.md).
+
+A manifest may declare optional `task_types` (`TaskTypeDescriptor` list, default `None`):
+the kinds of work the plugin does, each covering capabilities declared in the same
+manifest and recommending one power tier (`RecommendedPower`: `habitual`, `alta` or
+`maxima`). The plugin only suggests a tier; central approves it and the client chooses.
+Reading it never authorizes a charge. When absent, `task_types` is omitted by dumps that
+exclude `None` values (`to_file` and the documented signing payload), so older manifests
+keep byte-identical signing output.
 
 ## Accounts and per-account state
 

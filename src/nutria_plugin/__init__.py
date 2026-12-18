@@ -4,6 +4,7 @@ Public API
 ----------
 Models:
     PluginManifest, PluginPaths, PluginScope, PluginRuntimeType, AccountsSpec,
+    TaskTypeDescriptor, TaskTypeCoverage, RecommendedPower,
     HealthSpec, ConnectionHealth, CapabilityDomain, FamilyDefinition, FamilyVerb,
     FamilyField
 
@@ -290,11 +291,14 @@ from .manifest import (
     PluginAdminFlowPlacement,
     PluginManifest,
     PluginPaths,
+    RecommendedPower,
     ReviewableActionContract,
     ReviewableActionField,
     ReviewableActionMode,
     PluginRuntimeType,
     PluginScope,
+    TaskTypeCoverage,
+    TaskTypeDescriptor,
 )
 from .bundle import PluginBundleError, extract_plugin_bundle, load_plugin_bundle, validate_zip
 from .packaging import PackagingError, pack_plugin, scaffold_plugin, validate_plugin_dir
@@ -340,7 +344,7 @@ from .operation_facts import (
 )
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.14.0"
+_FALLBACK_VERSION = "0.15.0"
 
 
 def _source_checkout_version() -> str | None:
@@ -435,6 +439,9 @@ __all__ = [
     "ReviewableActionContract",
     "ReviewableActionMode",
     "ReviewableActionField",
+    "RecommendedPower",
+    "TaskTypeCoverage",
+    "TaskTypeDescriptor",
     # Runtime accounts
     "ACCOUNT_ENVIRONMENTS",
     "AccountEnvironment",

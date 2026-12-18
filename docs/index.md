@@ -1,6 +1,6 @@
 # nutria-plugin SDK documentation
 
-Developer reference for SDK `0.14.0` and manifest schema `6.0`.
+Developer reference for SDK `0.15.0` and manifest schema `6.0`.
 
 | Document | Purpose |
 |---|---|

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.15.0
+
+Additive on top of 0.14.0: every 0.14.0 manifest keeps validating unchanged; manifest schema
+`6.0` is unchanged. A manifest without `task_types` serializes and signs identically.
+
+### Task types and power tiers
+
+- Add optional `manifest.task_types` (`list[TaskTypeDescriptor] | None`, default `None` = not
+  stated) and export `TaskTypeDescriptor`, `TaskTypeCoverage` and `RecommendedPower` from
+  `nutria_plugin`. Each descriptor declares a fully qualified `id`
+  (`<plugin_id with "-" replaced by "_">.<slug>`, slug `^[a-z][a-z0-9_]{0,63}$`), a `label`
+  map of locale to 1–80 character text with `es` or `en` present, a 1–500 character
+  `description`, a `recommended_power` (`habitual`, `alta` or `maxima`) and `covers`
+  (`TaskTypeCoverage.capabilities`, at least one). The field is additive; the plugin
+  suggests a tier, central approves it, and the client chooses. Reading `task_types` never
+  authorizes a charge.
+- The manifest rejects duplicate task type ids, a task type id whose prefix does not match
+  the declaring manifest's `id`, covered capabilities that are not declared in this
+  manifest, a capability covered by more than one task type, and an empty list (omit the
+  field or use `null`). Unknown keys are rejected on the descriptor and coverage.
+- A manifest without `task_types` keeps byte-identical canonical signing output: the field
+  defaults to `None` and dumps that exclude `None` values (`to_file`, the documented
+  signing payload) omit it. Upgrade the Host before installing packages with this field.
+- Update `docs/manifest.md`, the plugin authoring guide, the Python API reference, `README.md`
+  and the example manifest; add validation, default, byte-identical canonical payload and
+  JSON round-trip/signing tests.
+- Bump the package to `0.15.0`; no manifest schema change.
+
 ## 0.14.0
 
 - Schema 6.0 gains an optional transmission contract per capability. Declare local work or
