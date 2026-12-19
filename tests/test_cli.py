@@ -47,7 +47,9 @@ def test_cli_sign(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     main(["new", "sign-plugin", "--dir", str(tmp_path / "plugin")])
     main(["keygen", "--out", str(tmp_path / "key")])
-    result = main(["sign", str(tmp_path / "plugin" / "plugin.json"), "--key", str(tmp_path / "key.pem")])
+    result = main(
+        ["sign", str(tmp_path / "plugin" / "plugin.json"), "--key", str(tmp_path / "key.pem")]
+    )
     assert result == 0
     manifest_dict = json.loads((tmp_path / "plugin" / "plugin.json").read_text())
     assert "signature" in manifest_dict

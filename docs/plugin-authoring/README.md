@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.15.0** (manifest schema `6.0`).
+**Last verified against SDK 0.16.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -94,6 +94,7 @@ connection file, so for an MCP plugin change `runtime_types` and add the files b
 | `manifest.world_providers` | at least one, section 4.6 |
 | `manifest.tags` | free strings |
 | `manifest.task_types` | optional kinds of work with recommended power tiers, section 4.9 |
+| `manifest.routines` | optional recurring work born in one of the plugin's domains, section 4.10 |
 | `manifest.reviewable_actions` | customer-message style delivery, section 5.7 |
 | `manifest.operator_profiles` | level-2 server domains, section 4.8 |
 | `manifest.admin_extensions`, `manifest.admin_flows` | section 9 |
@@ -541,8 +542,9 @@ returns an empty list that means "I could not look".
 `docs/skill-format.md`, `src/nutria_plugin/skills.py::SkillFrontmatter`. Frontmatter keys: `name`,
 `display_name`, `version`, `description`, `always_active`, `capabilities_required`, `provider_ids`,
 `connection_id`, `requires_verified_connection`, `fresh_source_capabilities`, `metadata`. No `triggers`.
-Skills teach the vendor domain; they do not describe approvals, receipts or execution helpers. Context
+The skill directory name must equal the frontmatter `name`. Skills teach the vendor domain; they do not describe approvals, receipts or execution helpers. Context
 documents carry frontmatter such as `loading: domain` and `domains` (`MRW:context_docs/mrw-shipping-guide.md`).
+A guide that a task type covers is listed by that directory name in `covers.skills` (section 4.9).
 
 ### 4.6 World providers
 
@@ -662,10 +664,14 @@ re-validates the bound profile (no `model_construct` or validator bypass).
 
 ### 4.9 Task types and power tiers
 
-`manifest.task_types` is optional and defaults to `None` (not stated). A plugin may declare the
-kinds of work it does so a client can pick a power tier per task type. Each entry is a
-`TaskTypeDescriptor` with `covers` as a `TaskTypeCoverage`. For example, a `brand-studio` plugin
-with two task types covering different capabilities:
+`manifest.task_types` is optional and defaults to `None` (not stated). A task type is a **domain**:
+the guides (skills) and tools (capabilities) in which the plugin wants a given power tier to do
+the work. Entering a domain — loading one of its covered guides or calling one of its covered
+tools — makes the Host discard lower-model work and restart on the domain's tier. A guide shared
+across kinds of work must stay unmarked, because covering it would move all work that loads it
+into that domain. Each entry is a `TaskTypeDescriptor` with `covers` as a `TaskTypeCoverage`.
+For example, a `brand-studio` plugin with a task type covering one capability and one guide, and
+a skills-only task type:
 
 ```json
 "task_types": [
@@ -674,14 +680,17 @@ with two task types covering different capabilities:
     "label": {"es": "Pieza con producto", "en": "Product piece"},
     "description": "Composition, creative direction, packaging check.",
     "recommended_power": "maxima",
-    "covers": {"capabilities": ["brand_studio.image.place_product"]}
+    "covers": {
+      "capabilities": ["brand_studio.image.place_product"],
+      "skills": ["piece-with-product"]
+    }
   },
   {
     "id": "brand_studio.brand_kit",
     "label": {"es": "Kit de marca", "en": "Brand kit"},
     "description": "Build a brand kit from the source documents.",
     "recommended_power": "alta",
-    "covers": {"capabilities": ["brand_studio.brand_kit.compose"]}
+    "covers": {"skills": ["brand-kit"]}
   }
 ]
 ```
@@ -692,18 +701,59 @@ with two task types covering different capabilities:
 | `label` | locale to text map, at least one entry, values 1–80 characters; `es` or `en` must be present |
 | `description` | 1–500 characters |
 | `recommended_power` | `habitual`, `alta` or `maxima` (`RecommendedPower`) |
-| `covers` | `TaskTypeCoverage` with `capabilities`, at least one entry, each the `id` of a capability declared in this manifest |
+| `covers` | `TaskTypeCoverage` with `capabilities` and/or `skills`, at least one entry across the two; each capability is the `id` of a capability declared in this manifest; each skill matches `^[a-z][a-z0-9-]{0,63}$` |
 
-Every covered capability must exist in the same manifest; a foreign or unknown id is rejected
-naming it. A capability may be covered by at most one task type (ambiguous coverage is rejected),
-and an empty `task_types` list is rejected: omit the field or use `null`. Unknown keys are
-rejected on the descriptor and coverage.
+`covers.capabilities` and `covers.skills` each default to `[]`; covering neither is rejected
+(`task type covers must list at least one capability or skill`), and neither list may repeat an
+entry. Every covered capability must exist in the same manifest; a foreign or unknown id is
+rejected naming it. A capability and a skill may each belong to at most one task type of the
+manifest; covering either a second time is rejected naming both task types. Skills live in files,
+so the manifest model checks only their name shape and uniqueness: `nutria-plugin validate`,
+`nutria-plugin pack`, `validate_plugin_dir` and `pack_plugin` require every `covers.skills` entry to
+exist as `skills/<name>/SKILL.md` in the plugin directory with frontmatter `name` equal to the
+folder name, otherwise reporting `task type <id> covers unknown skill <name>`. An empty
+`task_types` list is rejected: omit the field or use `null`. Unknown keys are rejected on the
+descriptor and coverage.
 
 The plugin only **suggests** a tier: central approves the recommendation and the client chooses.
-Reading `task_types` never authorizes a charge, and an unmarked capability or legacy plugin
-defaults to Habitual. Omitting `task_types` keeps the manifest's canonical signing payload
-unchanged; dumps that exclude `None` values (`to_file` and the documented signing payload) omit
-it. Upgrade the Host before installing packages with this field.
+Reading `task_types` never authorizes a charge, and an unmarked capability, unmarked guide or
+legacy plugin defaults to Habitual. Omitting `task_types` keeps the manifest's canonical signing
+payload unchanged, and an absent `skills` list is omitted by dumps that exclude `None` or defaults
+(`to_file` and the documented signing payload), so a 0.15.0-shaped manifest keeps a byte-identical
+payload. Upgrade the Host before installing packages with this field or `covers.skills`.
+
+### 4.10 Routines
+
+`manifest.routines` is optional and defaults to `None` (not stated). It declares recurring work
+born in one of the plugin's domains (task types); the brand enables routines in its panel and the
+Host creates the task at the scheduled time with `objective` as its objective text.
+
+```json
+"routines": [{
+  "id": "nutria_instagram.monday_report",
+  "task_type": "nutria_instagram.report",
+  "label": {"es": "Informe del lunes", "en": "Monday report"},
+  "description": "Weekly Instagram report for the team group.",
+  "objective": "Prepare last week's Instagram report for the team group.",
+  "default_schedule": {"cadence": "weekly", "weekday": "monday", "time": "09:00"},
+  "default_enabled": false
+}]
+```
+
+| Field | Contract |
+|---|---|
+| `id` | fully qualified `<plugin_id with "-" replaced by "_">.<slug>`; slug `^[a-z][a-z0-9_]{0,63}$`; the prefix must match the declaring manifest's `id`; unique among routines |
+| `task_type` | the `id` of a task type declared in this manifest |
+| `label` | same rules as task type labels: locale to text map, at least one entry, values 1–80 characters, `es` or `en` present |
+| `description` | 1–500 characters |
+| `objective` | 1–1000 characters of plain text written by the plugin author, used verbatim as the task's objective; no templating |
+| `default_schedule` | `RoutineSchedule`: `cadence` is `daily`, `weekly` or `monthly`; `time` is 24-hour `HH:MM` in the brand's local time; `weekday` is `monday`, `tuesday`, `wednesday`, `thursday`, `friday`, `saturday` or `sunday`, required for `weekly` and forbidden otherwise; `day_of_month` is an integer 1–28, required for `monthly` and forbidden otherwise |
+| `default_enabled` | strict boolean, default `false` |
+
+An empty `routines` list is rejected: omit the field or use `null`. Unknown keys are rejected on
+the routine and the schedule. When routines are absent, dumps that exclude `None` values (`to_file`
+and the documented signing payload) omit `routines`, so manifests without routines keep their
+canonical payload. Upgrade the Host before installing packages with this field.
 
 ## 5. Preview → approval → execute → receipt
 
@@ -1084,7 +1134,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.15.0,<0.16`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.16.0,<0.17`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1099,7 +1149,7 @@ global install.
 | Command | Use |
 |---|---|
 | `nutria-plugin new <id> --name <name> --dir <dir>` | scaffold |
-| `nutria-plugin validate <dir>` | validate the directory (does not check skills; packing does) |
+| `nutria-plugin validate <dir>` | validate the directory, including covered skills |
 | `nutria-plugin pack <dir> --output <zip> --key <pem>` | validate, zip, optionally sign |
 | `nutria-plugin sign <plugin.json> --key <pem>` | sign in place |
 | `nutria-plugin keygen --out <stem>` | ECDSA P-256 key pair |
@@ -1131,8 +1181,9 @@ your case). The Host must run an SDK that accepts your manifest (`Host:pyproject
 pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, one
 that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11, and
 one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12, one
-that declares `capability.recommended_permission` needs the Host on SDK 0.13.1, and one that
-declares `manifest.task_types` needs the Host on SDK 0.15.0; upgrade
+that declares `capability.recommended_permission` needs the Host on SDK 0.13.1, one that
+declares `manifest.task_types` needs the Host on SDK 0.15.0, and one that declares
+`manifest.routines` or `covers.skills` needs the Host on SDK 0.16.0; upgrade
 the Host before releasing that plugin.
 
 ### 11.3 Live-test checklist
@@ -1158,7 +1209,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.15.0,<0.16` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.16.0,<0.17` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the

@@ -5,6 +5,7 @@ Public API
 Models:
     PluginManifest, PluginPaths, PluginScope, PluginRuntimeType, AccountsSpec,
     TaskTypeDescriptor, TaskTypeCoverage, RecommendedPower,
+    RoutineDescriptor, RoutineSchedule,
     HealthSpec, ConnectionHealth, CapabilityDomain, FamilyDefinition, FamilyVerb,
     FamilyField
 
@@ -297,6 +298,8 @@ from .manifest import (
     ReviewableActionMode,
     PluginRuntimeType,
     PluginScope,
+    RoutineDescriptor,
+    RoutineSchedule,
     TaskTypeCoverage,
     TaskTypeDescriptor,
 )
@@ -344,7 +347,7 @@ from .operation_facts import (
 )
 from .skills import SkillFrontmatter, parse_skill_frontmatter
 
-_FALLBACK_VERSION = "0.15.0"
+_FALLBACK_VERSION = "0.16.0"
 
 
 def _source_checkout_version() -> str | None:
@@ -440,6 +443,8 @@ __all__ = [
     "ReviewableActionMode",
     "ReviewableActionField",
     "RecommendedPower",
+    "RoutineDescriptor",
+    "RoutineSchedule",
     "TaskTypeCoverage",
     "TaskTypeDescriptor",
     # Runtime accounts

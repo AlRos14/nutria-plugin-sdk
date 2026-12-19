@@ -23,78 +23,82 @@ class PackagingError(Exception):
 
 
 SCAFFOLD_TEMPLATE = {
-    "plugin.json": lambda plugin_id, name: json.dumps(
-        {
-            "schema_version": "6.0",
-            "id": plugin_id,
-            "name": name,
-            "version": "0.1.0",
-            "description": f"{name} plugin for Nutria",
-            "author": "Your Name",
-            "runtime_types": ["declarative_api"],
-            "default_scope": "store",
-            "required_secrets": [],
-            "remote_endpoints": [],
-            "capabilities": [
-                {
-                    "id": f"{plugin_id}.health.read",
-                    "title": "Read plugin health",
-                    "description": "Read the current plugin connection health.",
-                    "domains": ["products"],
-                    "effect": "read",
-                    "effect_scope": "world",
-                    "tool": "get_health",
-                    "connection_id": plugin_id,
-                    "requirements": {
-                        "authority": "read",
-                        "audience": ["private_internal", "team_internal"],
-                        "task_context": "optional",
-                    },
-                    "exposure": "model",
-                    "produces": [
-                        {
-                            "result_path": ".health",
-                            "resource_type": f"{plugin_id}.resource",
-                            "output_name": "health",
-                            "data_class": "non_personal",
-                        }
-                    ],
-                }
-            ],
-            "world_providers": [
-                {
-                    "id": plugin_id,
-                    "title": name,
-                    "description": f"Authoritative {name} resources.",
-                    "connection_id": plugin_id,
-                    "health_capability": f"{plugin_id}.health.read",
-                    "resource_types": [
-                        {
-                            "id": f"{plugin_id}.resource",
-                            "title": f"{name} resource",
-                            "description": f"One stable resource exposed by {name}.",
-                            "identity_fields": ["id"],
-                        }
-                    ],
-                }
-            ],
-            "tags": [],
-        },
-        indent=2,
-    )
-    + "\n",
+    "plugin.json": lambda plugin_id, name: (
+        json.dumps(
+            {
+                "schema_version": "6.0",
+                "id": plugin_id,
+                "name": name,
+                "version": "0.1.0",
+                "description": f"{name} plugin for Nutria",
+                "author": "Your Name",
+                "runtime_types": ["declarative_api"],
+                "default_scope": "store",
+                "required_secrets": [],
+                "remote_endpoints": [],
+                "capabilities": [
+                    {
+                        "id": f"{plugin_id}.health.read",
+                        "title": "Read plugin health",
+                        "description": "Read the current plugin connection health.",
+                        "domains": ["products"],
+                        "effect": "read",
+                        "effect_scope": "world",
+                        "tool": "get_health",
+                        "connection_id": plugin_id,
+                        "requirements": {
+                            "authority": "read",
+                            "audience": ["private_internal", "team_internal"],
+                            "task_context": "optional",
+                        },
+                        "exposure": "model",
+                        "produces": [
+                            {
+                                "result_path": ".health",
+                                "resource_type": f"{plugin_id}.resource",
+                                "output_name": "health",
+                                "data_class": "non_personal",
+                            }
+                        ],
+                    }
+                ],
+                "world_providers": [
+                    {
+                        "id": plugin_id,
+                        "title": name,
+                        "description": f"Authoritative {name} resources.",
+                        "connection_id": plugin_id,
+                        "health_capability": f"{plugin_id}.health.read",
+                        "resource_types": [
+                            {
+                                "id": f"{plugin_id}.resource",
+                                "title": f"{name} resource",
+                                "description": f"One stable resource exposed by {name}.",
+                                "identity_fields": ["id"],
+                            }
+                        ],
+                    }
+                ],
+                "tags": [],
+            },
+            indent=2,
+        )
+        + "\n"
+    ),
     "README.md": lambda plugin_id, name: f"# {name}\n\nNutria plugin for {name}.\n",
     "hooks/hooks.json": lambda *_: json.dumps({"hooks": []}, indent=2) + "\n",
-    "settings.schema.json": lambda *_: json.dumps(
-        {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
-        indent=2,
-    )
-    + "\n",
+    "settings.schema.json": lambda *_: (
+        json.dumps(
+            {
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+            indent=2,
+        )
+        + "\n"
+    ),
 }
 
 # Directories to create with no required placeholder files.
@@ -103,10 +107,19 @@ SCAFFOLD_DIRS = ["connections", "skills", "context_docs", "specs", "assets"]
 # Top-level directories that are for developer use only and excluded from the ZIP.
 _EXCLUDED_TOP_DIRS = {"docs", "tests", "test", ".github", "examples", "example"}
 _EXCLUDED_ROOT_FILES = {
-    "pyproject.toml", "setup.py", "setup.cfg", "Makefile",
-    "Dockerfile", "docker-compose.yml", "docker-compose.yaml",
-    "uv.lock", "poetry.lock", "requirements.txt", "requirements-dev.txt",
-    ".python-version", "tox.ini",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "Makefile",
+    "Dockerfile",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "uv.lock",
+    "poetry.lock",
+    "requirements.txt",
+    "requirements-dev.txt",
+    ".python-version",
+    "tox.ini",
 }
 
 
@@ -166,17 +179,13 @@ def _collect_plugin_files(plugin_dir: Path) -> list[Path]:
             continue
         # reject symlinks — they could point outside the plugin directory
         if path.is_symlink():
-            raise PackagingError(
-                f"symlinks are not allowed in plugin bundles: {rel}"
-            )
+            raise PackagingError(f"symlinks are not allowed in plugin bundles: {rel}")
         suffix = path.suffix.lower()
         if suffix and suffix not in ALLOWED_EXTENSIONS:
             # Allow .py files inside mcp_server/ for remote_mcp plugins
             in_mcp_server = len(rel.parts) >= 2 and rel.parts[0] == "mcp_server"
             if not (suffix == ".py" and in_mcp_server):
-                raise PackagingError(
-                    f"file type {suffix!r} not allowed in plugin bundle: {rel}"
-                )
+                raise PackagingError(f"file type {suffix!r} not allowed in plugin bundle: {rel}")
         files.append(path)
     return files
 
@@ -227,6 +236,27 @@ def _validate_declared_admin_assets(plugin_dir: Path, manifest: PluginManifest) 
     return errors
 
 
+def _validate_declared_skills(plugin_dir: Path, manifest: PluginManifest) -> list[str]:
+    """Check that every skill covered by a task type exists in the plugin directory."""
+    from .skills import SKILL_FILENAME, parse_skill_frontmatter
+
+    errors: list[str] = []
+    for task_type in manifest.task_types or []:
+        for skill_name in task_type.covers.skills:
+            skill_path = plugin_dir / manifest.paths.skills_dir / skill_name / SKILL_FILENAME
+            valid = skill_path.is_file()
+            if valid:
+                try:
+                    frontmatter = parse_skill_frontmatter(skill_path.read_text(encoding="utf-8"))
+                except Exception:
+                    valid = False
+                else:
+                    valid = frontmatter.name == skill_name
+            if not valid:
+                errors.append(f"task type {task_type.id} covers unknown skill {skill_name}")
+    return errors
+
+
 def pack_plugin(
     plugin_dir: Path,
     output_path: Optional[Path] = None,
@@ -260,6 +290,10 @@ def pack_plugin(
     asset_errors = _validate_declared_admin_assets(plugin_dir, manifest)
     if asset_errors:
         raise PackagingError("; ".join(asset_errors))
+
+    skill_errors = _validate_declared_skills(plugin_dir, manifest)
+    if skill_errors:
+        raise PackagingError("; ".join(skill_errors))
 
     if sign:
         if not private_key_pem:
@@ -310,6 +344,7 @@ def validate_plugin_dir(plugin_dir: Path) -> list[str]:
 
     if manifest is not None:
         errors.extend(_validate_declared_admin_assets(plugin_dir, manifest))
+        errors.extend(_validate_declared_skills(plugin_dir, manifest))
 
     for path in plugin_dir.rglob("*"):
         if path.is_dir():

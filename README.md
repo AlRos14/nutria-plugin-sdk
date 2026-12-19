@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.15.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.16.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -64,6 +64,13 @@ cover. The plugin suggests a tier, central approves it, and the client chooses; 
 never authorizes a charge. Upgrade the Host before installing packages with this field.
 See [docs/manifest.md](docs/manifest.md#task-types-and-power-tiers).
 
+SDK 0.16.0 lets those task types (domains) cover guides (`covers.skills`) as well as
+capabilities, with each guide or capability belonging to at most one domain, and adds
+optional `manifest.routines`: plugin-declared recurring work born in one of their domains.
+Entering a domain makes the Host discard lower-model work and restart on the domain's tier.
+See [docs/manifest.md](docs/manifest.md#task-types-and-power-tiers) and
+[docs/manifest.md](docs/manifest.md#routines).
+
 ## Building a plugin
 
 Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
@@ -71,7 +78,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.15.0
+uv add nutria-plugin==0.16.0
 ```
 
 ## Scaffold and validate

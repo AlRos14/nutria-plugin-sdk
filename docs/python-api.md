@@ -1,12 +1,13 @@
 # Python API reference
 
-SDK 0.15.0 exposes the strict schema 6.0 API.
+SDK 0.16.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
     __version__,
     PluginManifest, PluginPaths, PluginScope, PluginRuntimeType,
     TaskTypeDescriptor, TaskTypeCoverage, RecommendedPower,
+    RoutineDescriptor, RoutineSchedule,
     CapabilityDescriptor, CapabilityEffect, CapabilityExposure,
     RecommendedPermission,
     CapabilityRequirement, CapabilityInputBinding, CapabilityOutputBinding,
@@ -72,12 +73,43 @@ request, so recommend it for anything that spends money or provider quota. The H
 See [manifest.md](manifest.md) and [capability-authoring.md](capability-authoring.md).
 
 A manifest may declare optional `task_types` (`TaskTypeDescriptor` list, default `None`):
-the kinds of work the plugin does, each covering capabilities declared in the same
-manifest and recommending one power tier (`RecommendedPower`: `habitual`, `alta` or
-`maxima`). The plugin only suggests a tier; central approves it and the client chooses.
-Reading it never authorizes a charge. When absent, `task_types` is omitted by dumps that
-exclude `None` values (`to_file` and the documented signing payload), so older manifests
-keep byte-identical signing output.
+the kinds of work the plugin does (its domains). Each task type covers the guides (`covers.skills`)
+and/or tools (`covers.capabilities`) in which the plugin wants one power tier (`RecommendedPower`:
+`habitual`, `alta` or `maxima`) to do the work; at least one capability or skill is required.
+Entering a domain — loading a covered guide or calling a covered tool — makes the Host discard
+lower-model work and restart on the domain's tier; a guide shared across kinds of work must stay
+unmarked. Every covered capability must be declared in the same manifest, and each capability or
+skill may belong to at most one task type. Skill names match `^[a-z][a-z0-9-]{0,63}$`; `validate`
+and `pack` check that each covered skill exists as `skills/<name>/SKILL.md` with matching
+frontmatter `name` (`task type <id> covers unknown skill <name>`). The plugin only suggests a
+tier; central approves it and the client chooses. Reading it never authorizes a charge. When
+absent, `task_types` is omitted by dumps that exclude `None` values (`to_file` and the documented
+signing payload), and an absent `skills` list is omitted by dumps that exclude `None` or defaults,
+so 0.15.0-shaped manifests keep byte-identical signing output.
+
+A manifest may also declare optional `routines` (`RoutineDescriptor` list, default `None`):
+recurring work born in one of the plugin's task types. The brand enables routines in its panel
+and the Host creates the task at the scheduled time with `objective` as its objective text.
+`RoutineDescriptor` has `id` (`<plugin_id with "-" replaced by "_">.<slug>`, unique among
+routines), `task_type` (an id of a task type declared in the same manifest), `label` (same
+locale rules as task type labels), `description` (1–500 characters), `objective` (1–1000
+characters of plain text, used verbatim with no templating), `default_schedule` and
+`default_enabled` (strict boolean, default `False`). `RoutineSchedule` has `cadence` (`daily`,
+`weekly` or `monthly`), `time` (24-hour `HH:MM` in the brand's local time), `weekday` (`monday`
+through `sunday`, required iff weekly and forbidden otherwise) and `day_of_month` (integer 1–28,
+required iff monthly and forbidden otherwise).
+
+```json
+"routines": [{
+  "id": "nutria_instagram.monday_report",
+  "task_type": "nutria_instagram.report",
+  "label": {"es": "Informe del lunes", "en": "Monday report"},
+  "description": "Weekly Instagram report for the team group.",
+  "objective": "Prepare last week's Instagram report for the team group.",
+  "default_schedule": {"cadence": "weekly", "weekday": "monday", "time": "09:00"},
+  "default_enabled": false
+}]
+```
 
 ## Accounts and per-account state
 

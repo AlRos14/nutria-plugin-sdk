@@ -24,9 +24,11 @@ Validate a source directory without producing a ZIP:
 nutria-plugin validate [<dir>]
 ```
 
-The directory defaults to `.`. Validation checks `plugin.json`, declared admin schema assets, source symlinks and
-allowed file extensions. It does not require a connection file or a skill. It also does not parse skill frontmatter;
-`nutria-plugin pack` validates skill files in the resulting bundle.
+The directory defaults to `.`. Validation checks `plugin.json`, declared admin schema assets, every skill
+covered by a task type (`skills/<name>/SKILL.md`, including its frontmatter `name`), source symlinks and
+allowed file extensions. It does not require a connection file or any skill that no task type covers. It also
+does not parse the frontmatter of uncovered skill files; `nutria-plugin pack` validates every skill file in
+the resulting bundle.
 
 Exit code `0` means no errors were found; `1` means validation failed.
 
@@ -44,7 +46,8 @@ directory. `--output` also has the short form `-o`. `--key` signs the manifest b
 
 The packer excludes hidden paths, bytecode caches, developer directories (`docs/`, `tests/`, `.github/`, and examples),
 root build files and ZIP files. It also excludes root requirements files and `mcp_server/requirements.txt`, and rejects
-source symlinks or disallowed extensions. The archive is written with DEFLATE compression and then checked by the bundle validator, including its
+source symlinks or disallowed extensions. It also checks that every skill covered by a task type exists with matching
+frontmatter. The archive is written with DEFLATE compression and then checked by the bundle validator, including its
 manifest, paths, size, extensions and skill frontmatter. Pack outside the source tree when the ZIP would otherwise be
 included in a later build.
 

@@ -77,5 +77,23 @@
       }
     }
   ],
+  "routines": [
+    {
+      "id": "my_first_plugin.health_routine",
+      "task_type": "my_first_plugin.health_check",
+      "label": {
+        "es": "Rutina de salud",
+        "en": "Health routine"
+      },
+      "description": "Recurring health check for the plugin connection.",
+      "objective": "Check the plugin connection and report its health.",
+      "default_schedule": {
+        "cadence": "weekly",
+        "weekday": "monday",
+        "time": "09:00"
+      },
+      "default_enabled": false
+    }
+  ],
   "tags": []
 }

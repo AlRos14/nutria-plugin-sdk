@@ -30,7 +30,16 @@ from pydantic import BaseModel
 
 import nutria_plugin
 from nutria_plugin import artifacts
-from nutria_plugin import capabilities, cli, health, hierarchy, manifest, operation_facts, ownership, skills
+from nutria_plugin import (
+    capabilities,
+    cli,
+    health,
+    hierarchy,
+    manifest,
+    operation_facts,
+    ownership,
+    skills,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE_DIR = ROOT / "docs" / "plugin-authoring"
@@ -71,6 +80,8 @@ NESTED_MODELS: tuple[type[BaseModel], ...] = (
     operation_facts.ProviderUsageFact,
     manifest.TaskTypeDescriptor,
     manifest.TaskTypeCoverage,
+    manifest.RoutineDescriptor,
+    manifest.RoutineSchedule,
     skills.SkillFrontmatter,
 )
 
@@ -99,6 +110,8 @@ LITERALS: tuple[Any, ...] = (
     health.ConnectionHealthState,
     manifest.AccountMode,
     manifest.RecommendedPower,
+    manifest.RoutineCadence,
+    manifest.RoutineWeekday,
     operation_facts.ProviderOutcome,
     operation_facts.MutationFact,
     operation_facts.VerificationFact,
@@ -144,7 +157,9 @@ _PYTHON_FENCE = re.compile(r"^```python\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _SPAN = re.compile(r"`([^`\n]+)`")
 _PATH = re.compile(r"^(?P<path>[^\s:]+?)(?:::(?P<symbol>[A-Za-z_][\w.]*)|:\d+(?:-\d+)?)?$")
 _DOTTED_MODULE = re.compile(r"^nutria_plugin(?:\.\w+)+$")
-_CLASS = re.compile(r"^(?=(?:[A-Za-z0-9]*?[A-Z]){2})(?=[A-Za-z0-9]*[a-z])[A-Z][A-Za-z0-9]*(?:\.[a-z_]\w*)?$")
+_CLASS = re.compile(
+    r"^(?=(?:[A-Za-z0-9]*?[A-Z]){2})(?=[A-Za-z0-9]*[a-z])[A-Z][A-Za-z0-9]*(?:\.[a-z_]\w*)?$"
+)
 _CALL = re.compile(r"^([A-Za-z_]\w*)\(.*\)$")
 _CONSTANT = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
 _SNAKE = re.compile(r"^_?[a-z][a-z0-9]*(?:_[a-z0-9]+)+$")
@@ -207,8 +222,7 @@ def _field_exists(model: type[BaseModel], parts: list[str]) -> bool:
     if not rest:
         return True
     return any(
-        _field_exists(nested, rest)
-        for nested in _models_in(model.model_fields[head].annotation)
+        _field_exists(nested, rest) for nested in _models_in(model.model_fields[head].annotation)
     )
 
 
@@ -353,11 +367,7 @@ def test_citations_exist_in_the_sdk(document: Path) -> None:
 @pytest.mark.parametrize("document", DOCUMENTS, ids=lambda p: str(p.relative_to(GUIDE_DIR)))
 def test_relative_links_resolve(document: Path) -> None:
     links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", document.read_text(encoding="utf-8"))
-    broken = [
-        link
-        for link in links
-        if "://" not in link and not (document.parent / link).exists()
-    ]
+    broken = [link for link in links if "://" not in link and not (document.parent / link).exists()]
 
     assert broken == []
 

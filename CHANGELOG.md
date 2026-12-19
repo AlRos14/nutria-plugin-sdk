@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.16.0
+
+Additive on top of 0.15.0: every 0.15.0 manifest keeps validating unchanged; manifest schema
+`6.0` is unchanged. A manifest without `routines` and with capability-only `covers` keeps
+byte-identical canonical signing output.
+
+### Domains with guides and routines
+
+Domains: task types cover guides (skills) as well as capabilities; each guide or capability belongs to at most one domain. Routines: plugin-declared recurring work born in one of its domains.
+
+- `TaskTypeCoverage` gains optional `skills` and `capabilities` now defaults to `[]`; at least
+  one capability or skill is required. Skill names match `^[a-z][a-z0-9-]{0,63}$` and both lists
+  reject duplicates. A capability and a skill may each belong to at most one task type of the
+  manifest (the error names both task types). The manifest still rejects unknown or foreign
+  capabilities; `nutria-plugin validate` and `nutria-plugin pack` check every covered skill
+  exists as `skills/<name>/SKILL.md` with a matching frontmatter `name`
+  (`task type <id> covers unknown skill <name>`). Loading a covered guide or calling a covered
+  tool enters the domain: the Host discards lower-model work and restarts on the domain's tier;
+  a guide shared across kinds of work stays unmarked.
+- Add optional `manifest.routines` (`list[RoutineDescriptor] | None`, default `None`) and export
+  `RoutineDescriptor` and `RoutineSchedule` from `nutria_plugin`. Each routine has a fully
+  qualified `id` under the plugin prefix, a `task_type` naming a task type declared in the same
+  manifest, a `label` with the task type locale rules, a 1–500 character `description`, a
+  1–1000 character plain-text `objective` used verbatim with no templating, a
+  `default_schedule` (`daily`, `weekly` or `monthly`; 24-hour `HH:MM` brand local time;
+  `weekday` required iff weekly; `day_of_month` 1–28 required iff monthly) and
+  `default_enabled: bool = False`. The brand enables routines in its panel and the Host creates
+  the task at the scheduled time.
+- Absent `skills` is omitted from dumps that exclude `None` or defaults, and absent `routines`
+  is omitted from dumps that exclude `None`, so 0.15.0-shaped manifests keep byte-identical
+  canonical signing payloads.
+- Update `docs/manifest.md`, the plugin authoring guide, the Python API reference, `README.md`
+  and the example manifest; add domain/guide, routine, CLI skill-check and signing stability
+  tests.
+- Bump the package to `0.16.0`; no manifest schema change.
+
 ## 0.15.0
 
 Additive on top of 0.14.0: every 0.14.0 manifest keeps validating unchanged; manifest schema

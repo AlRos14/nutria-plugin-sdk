@@ -16,6 +16,7 @@ from nutria_plugin import (
     TaskTypeCoverage,
     TaskTypeDescriptor,
 )
+from nutria_plugin.cli import main
 from nutria_plugin.signing import (
     SignatureStatus,
     _canonical_payload,
@@ -160,16 +161,12 @@ def test_older_manifests_keep_byte_identical_canonical_payload_and_dump(
 
     target = tmp_path / "plugin.json"
     manifest.to_file(target)
-    assert target.read_bytes() == (
-        json.dumps(dumped, indent=2) + "\n"
-    ).encode("utf-8")
+    assert target.read_bytes() == (json.dumps(dumped, indent=2) + "\n").encode("utf-8")
     assert hashlib.sha256(target.read_bytes()).hexdigest() == file_sha256
 
 
 def test_existing_signed_manifest_without_task_types_verifies(monkeypatch) -> None:
-    raw = json.loads(
-        (FIXTURES / "manifest_0_10_email.json").read_text(encoding="utf-8")
-    )
+    raw = json.loads((FIXTURES / "manifest_0_10_email.json").read_text(encoding="utf-8"))
     manifest = PluginManifest.model_validate(raw)
     payload = manifest.model_dump(mode="json", exclude_none=True)
     assert "task_types" not in payload
@@ -181,9 +178,7 @@ def test_existing_signed_manifest_without_task_types_verifies(monkeypatch) -> No
 
 
 def test_valid_declaration_with_two_task_types() -> None:
-    manifest = PluginManifest.model_validate(
-        _manifest(task_types=[PIECE_TASK_TYPE, KIT_TASK_TYPE])
-    )
+    manifest = PluginManifest.model_validate(_manifest(task_types=[PIECE_TASK_TYPE, KIT_TASK_TYPE]))
     assert [task_type.id for task_type in manifest.task_types] == [
         "brand_studio.piece_with_product",
         "brand_studio.brand_kit",
@@ -208,9 +203,7 @@ def test_duplicate_task_type_id_rejected() -> None:
     duplicate = copy.deepcopy(KIT_TASK_TYPE)
     duplicate["id"] = PIECE_TASK_TYPE["id"]
     with pytest.raises(ValidationError) as excinfo:
-        PluginManifest.model_validate(
-            _manifest(task_types=[PIECE_TASK_TYPE, duplicate])
-        )
+        PluginManifest.model_validate(_manifest(task_types=[PIECE_TASK_TYPE, duplicate]))
     message = str(excinfo.value)
     assert "brand_studio.piece_with_product" in message
     assert "duplicate" in message.lower()
@@ -228,9 +221,7 @@ def test_wrong_prefix_rejected() -> None:
 
 
 def test_hyphenated_plugin_id_uses_underscore_prefix() -> None:
-    manifest = PluginManifest.model_validate(
-        _manifest(task_types=[PIECE_TASK_TYPE])
-    )
+    manifest = PluginManifest.model_validate(_manifest(task_types=[PIECE_TASK_TYPE]))
     assert manifest.id == "brand-studio"
     assert manifest.task_types[0].id == "brand_studio.piece_with_product"
 
@@ -258,6 +249,8 @@ def test_capability_covered_twice_rejected() -> None:
     message = str(excinfo.value)
     assert PIECE_CAPABILITY in message
     assert "more than one" in message
+    assert PIECE_TASK_TYPE["id"] in message
+    assert KIT_TASK_TYPE["id"] in message
 
 
 def test_duplicate_capability_within_one_task_type_rejected() -> None:
@@ -326,11 +319,186 @@ def test_descriptor_field_bounds_and_id_shape(field: str, value: str) -> None:
         PluginManifest.model_validate(_manifest(task_types=[task_type]))
 
 
-def test_coverage_requires_at_least_one_capability() -> None:
+@pytest.mark.parametrize(
+    "covers",
+    [
+        {},
+        {"capabilities": []},
+        {"skills": []},
+        {"capabilities": [], "skills": []},
+    ],
+)
+def test_coverage_requires_at_least_one_capability_or_skill(covers: dict) -> None:
     task_type = copy.deepcopy(PIECE_TASK_TYPE)
-    task_type["covers"] = {"capabilities": []}
-    with pytest.raises(ValidationError, match="capabilities"):
+    task_type["covers"] = covers
+    with pytest.raises(ValidationError, match="at least one capability or skill"):
         PluginManifest.model_validate(_manifest(task_types=[task_type]))
+
+
+def test_skills_only_domain_valid() -> None:
+    task_type = copy.deepcopy(PIECE_TASK_TYPE)
+    task_type["covers"] = {"skills": ["piece-guide", "product-guide"]}
+    manifest = PluginManifest.model_validate(_manifest(task_types=[task_type]))
+    assert manifest.task_types[0].covers.capabilities == []
+    assert manifest.task_types[0].covers.skills == ["piece-guide", "product-guide"]
+
+
+def test_capabilities_and_skills_together_valid() -> None:
+    task_type = copy.deepcopy(PIECE_TASK_TYPE)
+    task_type["covers"] = {
+        "capabilities": [PIECE_CAPABILITY],
+        "skills": ["piece-guide"],
+    }
+    manifest = PluginManifest.model_validate(_manifest(task_types=[task_type]))
+    assert manifest.task_types[0].covers.capabilities == [PIECE_CAPABILITY]
+    assert manifest.task_types[0].covers.skills == ["piece-guide"]
+
+
+@pytest.mark.parametrize(
+    "skill",
+    [
+        "",
+        "Brand",
+        "brand_guide",
+        "brand.guide",
+        "-brand",
+        "brand guide",
+        "a" * 65,
+    ],
+)
+def test_skill_name_shape_rejected(skill: str) -> None:
+    task_type = copy.deepcopy(PIECE_TASK_TYPE)
+    task_type["covers"] = {"skills": [skill]}
+    with pytest.raises(ValidationError):
+        PluginManifest.model_validate(_manifest(task_types=[task_type]))
+
+
+@pytest.mark.parametrize("skill", ["a", "a" * 64, "brand-guide-2"])
+def test_valid_skill_names_accepted(skill: str) -> None:
+    task_type = copy.deepcopy(PIECE_TASK_TYPE)
+    task_type["covers"] = {"skills": [skill]}
+    manifest = PluginManifest.model_validate(_manifest(task_types=[task_type]))
+    assert manifest.task_types[0].covers.skills == [skill]
+
+
+def test_duplicate_skill_within_one_task_type_rejected() -> None:
+    task_type = copy.deepcopy(PIECE_TASK_TYPE)
+    task_type["covers"] = {"skills": ["piece-guide", "piece-guide"]}
+    with pytest.raises(ValidationError) as excinfo:
+        PluginManifest.model_validate(_manifest(task_types=[task_type]))
+    assert "piece-guide" in str(excinfo.value)
+
+
+def test_skill_covered_twice_rejected() -> None:
+    first = copy.deepcopy(PIECE_TASK_TYPE)
+    first["covers"] = {"skills": ["shared-guide"]}
+    second = copy.deepcopy(KIT_TASK_TYPE)
+    second["covers"] = {"skills": ["shared-guide"]}
+    with pytest.raises(ValidationError) as excinfo:
+        PluginManifest.model_validate(_manifest(task_types=[first, second]))
+    message = str(excinfo.value)
+    assert "shared-guide" in message
+    assert "more than one" in message
+    assert PIECE_TASK_TYPE["id"] in message
+    assert KIT_TASK_TYPE["id"] in message
+
+
+def test_absent_skills_omit_skill_key_in_serialization() -> None:
+    manifest = PluginManifest.model_validate(_manifest(task_types=[PIECE_TASK_TYPE, KIT_TASK_TYPE]))
+    plain = manifest.model_dump(mode="json")
+    assert all(task_type["covers"]["skills"] == [] for task_type in plain["task_types"])
+    for kwargs in ({"exclude_none": True}, {"exclude_defaults": True}):
+        dumped = manifest.model_dump(mode="json", **kwargs)
+        assert all("skills" not in task_type["covers"] for task_type in dumped["task_types"])
+    assert "routines" not in manifest.model_dump(mode="json", exclude_none=True)
+    assert "routines" not in manifest.model_dump(mode="json", exclude_defaults=True)
+
+
+def test_0_15_shaped_manifest_round_trips_byte_identical(tmp_path: Path, monkeypatch) -> None:
+    raw = _manifest(task_types=[PIECE_TASK_TYPE, KIT_TASK_TYPE])
+    manifest = PluginManifest.model_validate(raw)
+    payload = manifest.model_dump(mode="json", exclude_none=True)
+    assert "routines" not in payload
+    assert all(set(item["covers"]) == {"capabilities"} for item in payload["task_types"])
+
+    target = tmp_path / "plugin.json"
+    manifest.to_file(target)
+    original_bytes = target.read_bytes()
+    assert original_bytes == (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+
+    loaded = PluginManifest.from_file(target)
+    assert loaded == manifest
+    assert loaded.model_dump(mode="json", exclude_none=True) == payload
+    second = tmp_path / "plugin-copy.json"
+    loaded.to_file(second)
+    assert second.read_bytes() == original_bytes
+
+    private_key, public_key = generate_keypair()
+    signed = copy.deepcopy(payload)
+    signed["signature"] = sign_manifest(signed, private_key)
+    monkeypatch.setenv("NUTRIA_PLUGIN_TRUSTED_KEYS", json.dumps([public_key]))
+    assert verify_manifest(signed) == SignatureStatus.VERIFIED
+    revalidated = PluginManifest.model_validate(signed)
+    reserialized = revalidated.model_dump(mode="json", exclude_none=True)
+    reserialized["signature"] = revalidated.signature
+    assert reserialized == signed
+
+
+def _write_plugin_with_skills(tmp_path: Path, covers: dict, skills: dict[str, str]) -> Path:
+    task_type = copy.deepcopy(PIECE_TASK_TYPE)
+    task_type["covers"] = covers
+    plugin_dir = tmp_path / "plugin"
+    plugin_dir.mkdir()
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps(_manifest(task_types=[task_type])), encoding="utf-8"
+    )
+    for name, content in skills.items():
+        skill_dir = plugin_dir / "skills" / name
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(content, encoding="utf-8")
+    return plugin_dir
+
+
+@pytest.mark.parametrize("command", ["validate", "pack"])
+def test_cli_rejects_unknown_covered_skill(
+    tmp_path: Path, monkeypatch, capsys, command: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin_dir = _write_plugin_with_skills(tmp_path, {"skills": ["missing-guide"]}, {})
+    args = ["validate", str(plugin_dir)]
+    if command == "pack":
+        args = ["pack", str(plugin_dir), "-o", str(tmp_path / "out.zip")]
+    assert main(args) == 1
+    output = capsys.readouterr()
+    assert "task type brand_studio.piece_with_product covers unknown skill missing-guide" in (
+        output.out + output.err
+    )
+    assert not (tmp_path / "out.zip").exists()
+
+
+def test_cli_accepts_existing_covered_skill(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin_dir = _write_plugin_with_skills(
+        tmp_path,
+        {"skills": ["piece-guide"]},
+        {"piece-guide": ("---\nname: piece-guide\ndescription: Guidance.\n---\nBody\n")},
+    )
+    assert main(["validate", str(plugin_dir)]) == 0
+    assert main(["pack", str(plugin_dir), "-o", str(tmp_path / "out.zip")]) == 0
+    assert (tmp_path / "out.zip").is_file()
+
+
+def test_cli_rejects_covered_skill_with_mismatched_frontmatter_name(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plugin_dir = _write_plugin_with_skills(
+        tmp_path,
+        {"skills": ["piece-guide"]},
+        {"piece-guide": ("---\nname: other-guide\ndescription: Guidance.\n---\nBody\n")},
+    )
+    assert main(["validate", str(plugin_dir)]) == 1
+    assert main(["pack", str(plugin_dir), "-o", str(tmp_path / "out.zip")]) == 1
 
 
 def test_unknown_keys_rejected_on_task_type_and_coverage() -> None:
@@ -346,9 +514,7 @@ def test_unknown_keys_rejected_on_task_type_and_coverage() -> None:
 
 
 def test_round_trip_and_signing(tmp_path: Path, monkeypatch) -> None:
-    manifest = PluginManifest.model_validate(
-        _manifest(task_types=[PIECE_TASK_TYPE, KIT_TASK_TYPE])
-    )
+    manifest = PluginManifest.model_validate(_manifest(task_types=[PIECE_TASK_TYPE, KIT_TASK_TYPE]))
 
     plain = manifest.model_dump(mode="json")
     assert [item["id"] for item in plain["task_types"]] == [
@@ -360,9 +526,7 @@ def test_round_trip_and_signing(tmp_path: Path, monkeypatch) -> None:
 
     excluded = manifest.model_dump(mode="json", exclude_none=True)
     assert len(excluded["task_types"]) == 2
-    restored_excluded = PluginManifest.from_json_bytes(
-        json.dumps(excluded).encode("utf-8")
-    )
+    restored_excluded = PluginManifest.from_json_bytes(json.dumps(excluded).encode("utf-8"))
     assert restored_excluded == manifest
 
     target = tmp_path / "plugin.json"

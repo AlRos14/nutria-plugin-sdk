@@ -15,7 +15,7 @@ from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
 
 from .capabilities import (
     CapabilityDescriptor,
@@ -141,7 +141,9 @@ class ReviewableActionContract(BaseModel):
 
     @field_validator("argument_map")
     @classmethod
-    def _validate_argument_map(cls, value: Dict[ReviewableActionField, str]) -> Dict[ReviewableActionField, str]:
+    def _validate_argument_map(
+        cls, value: Dict[ReviewableActionField, str]
+    ) -> Dict[ReviewableActionField, str]:
         if not value:
             raise ValueError("argument_map cannot be empty")
         targets: set[str] = set()
@@ -164,8 +166,7 @@ class ReviewableActionContract(BaseModel):
         missing = required - mapped
         if missing:
             raise ValueError(
-                "argument_map is missing required semantic fields: "
-                + ", ".join(sorted(missing))
+                "argument_map is missing required semantic fields: " + ", ".join(sorted(missing))
             )
         required_baseline = {
             ReviewableActionField.RECIPIENT.value,
@@ -209,6 +210,7 @@ class ReviewableActionContract(BaseModel):
         payload = self.model_dump(mode="json", exclude_none=True)
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
+
 
 class PluginPaths(BaseModel):
     """Relative paths used inside the plugin ZIP."""
@@ -316,24 +318,85 @@ class AccountsSpec(BaseModel):
 
 RecommendedPower = Literal["habitual", "alta", "maxima"]
 
+RoutineCadence = Literal["daily", "weekly", "monthly"]
+RoutineWeekday = Literal[
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+]
+
+
+def _validate_localized_label(value: Dict[str, str], kind: str) -> Dict[str, str]:
+    if "es" not in value and "en" not in value:
+        raise ValueError(f"{kind} label must include 'es' or 'en'")
+    for locale, text in value.items():
+        if not locale.strip():
+            raise ValueError(f"{kind} label locale keys must not be empty")
+        if not 1 <= len(text) <= 80:
+            raise ValueError(f"{kind} label {locale!r} must be 1..80 characters")
+    return value
+
 
 class TaskTypeCoverage(BaseModel):
-    """Capabilities of this manifest covered by one task type."""
+    """Capabilities and guides (skills) covered by one task type."""
 
-    capabilities: List[str] = Field(..., min_length=1)
+    capabilities: List[str] = Field(default_factory=list)
+    skills: List[str] = Field(default_factory=list)
 
     model_config = {"extra": "forbid"}
 
     @field_validator("capabilities")
     @classmethod
     def _validate_capabilities(cls, value: List[str]) -> List[str]:
+        seen: set[str] = set()
         for capability_id in value:
             if not re.fullmatch(r"^[a-z][a-z0-9_.-]{0,127}$", capability_id):
                 raise ValueError(
                     f"task type coverage capability {capability_id!r} must be a "
                     "stable lowercase capability id"
                 )
+            if capability_id in seen:
+                raise ValueError(
+                    f"capability {capability_id!r} is listed more than once in task type coverage"
+                )
+            seen.add(capability_id)
         return value
+
+    @field_validator("skills")
+    @classmethod
+    def _validate_skills(cls, value: List[str]) -> List[str]:
+        seen: set[str] = set()
+        for skill_name in value:
+            if not re.fullmatch(r"^[a-z][a-z0-9-]{0,63}$", skill_name):
+                raise ValueError(
+                    f"task type coverage skill {skill_name!r} must be a lowercase skill name"
+                )
+            if skill_name in seen:
+                raise ValueError(
+                    f"skill {skill_name!r} is listed more than once in task type coverage"
+                )
+            seen.add(skill_name)
+        return value
+
+    @model_validator(mode="after")
+    def _validate_non_empty(self) -> "TaskTypeCoverage":
+        if not self.capabilities and not self.skills:
+            raise ValueError("task type covers must list at least one capability or skill")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler, info):
+        data = handler(self)
+        # A manifest with only covered capabilities (the 0.15.0 shape) must not gain an
+        # empty ``skills`` key in dumps used for signing, so its canonical payload stays
+        # byte-identical. Plain dumps keep the default empty list.
+        if not self.skills and (info.exclude_none or info.exclude_defaults):
+            data.pop("skills", None)
+        return data
 
 
 class TaskTypeDescriptor(BaseModel):
@@ -361,16 +424,69 @@ class TaskTypeDescriptor(BaseModel):
     @field_validator("label")
     @classmethod
     def _validate_label(cls, value: Dict[str, str]) -> Dict[str, str]:
-        if "es" not in value and "en" not in value:
-            raise ValueError("task type label must include 'es' or 'en'")
-        for locale, text in value.items():
-            if not locale.strip():
-                raise ValueError("task type label locale keys must not be empty")
-            if not 1 <= len(text) <= 80:
-                raise ValueError(
-                    f"task type label {locale!r} must be 1..80 characters"
-                )
-        return value
+        return _validate_localized_label(value, "task type")
+
+
+class RoutineSchedule(BaseModel):
+    """When a routine runs, in the brand's local time."""
+
+    cadence: RoutineCadence
+    time: str = Field(
+        ...,
+        pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$",
+        description="24-hour HH:MM in the brand's local time.",
+    )
+    weekday: RoutineWeekday | None = None
+    day_of_month: int | None = Field(default=None, strict=True, ge=1, le=28)
+
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def _validate_schedule(self) -> "RoutineSchedule":
+        if self.cadence == "weekly":
+            if self.weekday is None:
+                raise ValueError("weekly schedule requires weekday")
+        elif self.weekday is not None:
+            raise ValueError("weekday is only allowed when cadence is 'weekly'")
+        if self.cadence == "monthly":
+            if self.day_of_month is None:
+                raise ValueError("monthly schedule requires day_of_month")
+        elif self.day_of_month is not None:
+            raise ValueError("day_of_month is only allowed when cadence is 'monthly'")
+        return self
+
+
+class RoutineDescriptor(BaseModel):
+    """Recurring work born in one of the plugin's task types.
+
+    The brand enables routines in its panel and the Host creates the task at the scheduled
+    time with ``objective`` as its objective text.
+    """
+
+    id: str = Field(
+        ...,
+        pattern=r"^[a-z][a-z0-9_]{0,63}\.[a-z][a-z0-9_]{0,63}$",
+        description=(
+            "Fully qualified <plugin_id with '-' replaced by '_'>.<slug>; "
+            "the slug matches [a-z][a-z0-9_]{0,63}."
+        ),
+    )
+    task_type: str = Field(
+        ...,
+        pattern=r"^[a-z][a-z0-9_]{0,63}\.[a-z][a-z0-9_]{0,63}$",
+    )
+    label: Dict[str, str] = Field(..., min_length=1)
+    description: str = Field(..., min_length=1, max_length=500)
+    objective: str = Field(..., min_length=1, max_length=1000)
+    default_schedule: RoutineSchedule
+    default_enabled: bool = Field(default=False, strict=True)
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: Dict[str, str]) -> Dict[str, str]:
+        return _validate_localized_label(value, "routine")
 
 
 class PluginManifest(BaseModel):
@@ -397,6 +513,9 @@ class PluginManifest(BaseModel):
     #: task type. ``None`` (the default) is not stated; dumps excluding ``None`` values
     #: omit it, so older manifests serialize and sign identically.
     task_types: List[TaskTypeDescriptor] | None = None
+    #: Optional recurring work born in one of this plugin's task types. ``None`` (the
+    #: default) is not stated; dumps excluding ``None`` values omit it like task_types.
+    routines: List[RoutineDescriptor] | None = None
     reviewable_actions: List[ReviewableActionContract] = Field(default_factory=list)
     operator_profiles: List[OperatorProfile] = Field(default_factory=list)
     admin_extensions: List[PluginAdminExtension] = Field(default_factory=list)
@@ -443,8 +562,7 @@ class PluginManifest(BaseModel):
         missing_provider_connections = {
             capability.connection_id
             for capability in self.capabilities
-            if capability.connection_id
-            and capability.connection_id not in provider_connections
+            if capability.connection_id and capability.connection_id not in provider_connections
         }
         if missing_provider_connections:
             raise ValueError(
@@ -469,26 +587,34 @@ class PluginManifest(BaseModel):
             if capability.transmission:
                 for route in capability.transmission.routes:
                     for field in route.fields:
-                        if field.source == "credential" and field.binding not in declared_credentials:
+                        if (
+                            field.source == "credential"
+                            and field.binding not in declared_credentials
+                        ):
                             raise ValueError("transmission credential must bind a declared secret")
             if not capability.connection_id:
                 continue
             available_types = provider_resource_types.get(capability.connection_id, set())
-            undeclared = {
-                output.resource_type.value
-                if isinstance(output.resource_type, ResourceType)
-                else str(output.resource_type)
-                for output in capability.produces
-            } - available_types - host_owned_resource_types
+            undeclared = (
+                {
+                    output.resource_type.value
+                    if isinstance(output.resource_type, ResourceType)
+                    else str(output.resource_type)
+                    for output in capability.produces
+                }
+                - available_types
+                - host_owned_resource_types
+            )
             if undeclared:
                 raise ValueError(
                     f"capability {capability.id!r} produces resource types not declared by "
-                    f"provider {capability.connection_id!r}: "
-                    + ", ".join(sorted(undeclared))
+                    f"provider {capability.connection_id!r}: " + ", ".join(sorted(undeclared))
                 )
         for provider in self.world_providers:
             for resource in provider.resource_types:
-                resource_id = resource.id.value if isinstance(resource.id, ResourceType) else str(resource.id)
+                resource_id = (
+                    resource.id.value if isinstance(resource.id, ResourceType) else str(resource.id)
+                )
                 for field_name, capability_id in (
                     ("search_capability", resource.search_capability),
                     ("inspect_capability", resource.inspect_capability),
@@ -518,12 +644,8 @@ class PluginManifest(BaseModel):
             if execute.connection_id != action.connection_id:
                 raise ValueError("reviewable execution capability connection does not match action")
             if execute.reviewable_action_id != action.id:
-                raise ValueError(
-                    "reviewable execution capability must name its reviewable action"
-                )
-            execute_inputs = {
-                str(item.semantic_field): item for item in execute.inputs
-            }
+                raise ValueError("reviewable execution capability must name its reviewable action")
+            execute_inputs = {str(item.semantic_field): item for item in execute.inputs}
             for semantic, target in action.argument_map.items():
                 semantic_name = _enum_value(semantic)
                 input_binding = execute_inputs.get(semantic_name)
@@ -565,13 +687,9 @@ class PluginManifest(BaseModel):
                         f"{action.prepare_capability!r}"
                     )
                 if prepare.effect == CapabilityEffect.EXTERNAL_WRITE:
-                    raise ValueError(
-                        "reviewable preparation capability cannot use external_write"
-                    )
+                    raise ValueError("reviewable preparation capability cannot use external_write")
                 if prepare.exposure != CapabilityExposure.MODEL:
-                    raise ValueError(
-                        "reviewable preparation capability must be model-exposed"
-                    )
+                    raise ValueError("reviewable preparation capability must be model-exposed")
                 if prepare.connection_id != action.connection_id:
                     raise ValueError(
                         "reviewable preparation capability connection does not match action"
@@ -606,17 +724,15 @@ class PluginManifest(BaseModel):
         prefix = self.id.replace("-", "_")
         seen_task_type_ids: set[str] = set()
         covered_by: dict[str, str] = {}
+        covered_skills_by: dict[str, str] = {}
         for task_type in self.task_types:
             if task_type.id in seen_task_type_ids:
-                raise ValueError(
-                    f"task_types must not contain duplicate IDs: {task_type.id!r}"
-                )
+                raise ValueError(f"task_types must not contain duplicate IDs: {task_type.id!r}")
             seen_task_type_ids.add(task_type.id)
             type_prefix = task_type.id.split(".", 1)[0]
             if type_prefix != prefix:
                 raise ValueError(
-                    f"task type {task_type.id!r} must use prefix {prefix!r} for "
-                    f"plugin {self.id!r}"
+                    f"task type {task_type.id!r} must use prefix {prefix!r} for plugin {self.id!r}"
                 )
             seen_capabilities: set[str] = set()
             for capability_id in task_type.covers.capabilities:
@@ -638,6 +754,45 @@ class PluginManifest(BaseModel):
                         f"{task_type.id!r}"
                     )
                 covered_by[capability_id] = task_type.id
+            seen_skills: set[str] = set()
+            for skill_name in task_type.covers.skills:
+                if skill_name in seen_skills:
+                    raise ValueError(
+                        f"task type {task_type.id!r} covers skill {skill_name!r} more than once"
+                    )
+                seen_skills.add(skill_name)
+                if skill_name in covered_skills_by:
+                    raise ValueError(
+                        f"skill {skill_name!r} is covered by more than one "
+                        f"task type: {covered_skills_by[skill_name]!r} and "
+                        f"{task_type.id!r}"
+                    )
+                covered_skills_by[skill_name] = task_type.id
+        return self
+
+    @model_validator(mode="after")
+    def _validate_routines(self) -> "PluginManifest":
+        if self.routines is None:
+            return self
+        if not self.routines:
+            raise ValueError("routines must not be empty; omit the field or use null")
+        task_type_ids = {task_type.id for task_type in self.task_types or []}
+        prefix = self.id.replace("-", "_")
+        seen_routine_ids: set[str] = set()
+        for routine in self.routines:
+            if routine.id in seen_routine_ids:
+                raise ValueError(f"routines must not contain duplicate IDs: {routine.id!r}")
+            seen_routine_ids.add(routine.id)
+            routine_prefix = routine.id.split(".", 1)[0]
+            if routine_prefix != prefix:
+                raise ValueError(
+                    f"routine {routine.id!r} must use prefix {prefix!r} for plugin {self.id!r}"
+                )
+            if routine.task_type not in task_type_ids:
+                raise ValueError(
+                    f"routine {routine.id!r} references task_type "
+                    f"{routine.task_type!r} not declared in this manifest"
+                )
         return self
 
     @model_validator(mode="after")
@@ -648,9 +803,7 @@ class PluginManifest(BaseModel):
                 self.operator_profiles, capabilities=capability_map
             )
             if violations:
-                raise ValueError(
-                    "operator profiles are invalid: " + "; ".join(violations)
-                )
+                raise ValueError("operator profiles are invalid: " + "; ".join(violations))
         return self
 
     @model_validator(mode="after")
@@ -708,9 +861,7 @@ class PluginManifest(BaseModel):
             # Block SSRF targets: localhost, loopback, private/link-local/reserved IP ranges.
             hostname = parsed.hostname or ""
             if hostname.lower() in ("localhost", "localhost.localdomain", ""):
-                raise ValueError(
-                    f"remote_endpoint {item!r} targets a private/internal address"
-                )
+                raise ValueError(f"remote_endpoint {item!r} targets a private/internal address")
             try:
                 ip = ipaddress.ip_address(hostname)
             except ValueError:
@@ -719,9 +870,7 @@ class PluginManifest(BaseModel):
             if ip is not None and (
                 ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
             ):
-                raise ValueError(
-                    f"remote_endpoint {item!r} targets a private/internal address"
-                )
+                raise ValueError(f"remote_endpoint {item!r} targets a private/internal address")
             if item not in endpoints:
                 endpoints.append(item)
         return endpoints

@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, task types, and level-2 operator profiles. SDK 0.15.0 accepts
+accounts, connection health, task types, routines, and level-2 operator profiles. SDK 0.16.0 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -18,7 +18,7 @@ exactly schema `6.0`; older schemas and unknown fields fail validation.
 | `world_providers` | At least one typed provider |
 
 Optional fields include `default_scope`, `paths`, `required_secrets`,
-`optional_secrets`, `remote_endpoints`, `tags`, `task_types`, `reviewable_actions`,
+`optional_secrets`, `remote_endpoints`, `tags`, `task_types`, `routines`, `reviewable_actions`,
 `operator_profiles`, `admin_extensions`, `admin_flows`, `accounts`, `health`, `mcp_server_entry`,
 `homepage`, `license`, and `signature`. A `compatibility` field is not part of schema 6.0.
 
@@ -230,9 +230,19 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | task type id prefix not matching the declaring manifest id | `must use prefix` |
 | task type covering an unknown or foreign capability | `unknown or foreign capability` |
 | capability covered by more than one task type | `more than one task type` |
+| skill covered by more than one task type | `more than one task type` |
+| task type coverage listing neither a capability nor a skill | `at least one capability or skill` |
+| repeated capability or skill in one coverage | `listed more than once` |
+| covered skill missing from the plugin directory | `covers unknown skill` |
 | empty `task_types` list | `task_types must not be empty` |
 | task type label without `es` or `en` | `must include 'es' or 'en'` |
 | task type `recommended_power` outside the three tiers | `recommended_power` |
+| duplicate routine id | `routines must not contain duplicate IDs` |
+| routine id prefix not matching the declaring manifest id | `must use prefix` |
+| routine referencing a task type not declared in the manifest | `references task_type` |
+| weekly schedule without `weekday` or `weekday` outside weekly | `weekday` |
+| monthly schedule without `day_of_month` or `day_of_month` outside monthly | `day_of_month` |
+| empty `routines` list | `routines must not be empty` |
 
 Model-exposed `external_write` capabilities also declare `prepared_action`,
 `idempotency` and `completion`. Reviewable delivery capabilities are instead
@@ -241,9 +251,14 @@ host-only and are linked through `reviewable_action_id`.
 ## Task types and power tiers
 
 `manifest.task_types` is optional (default `None` = not stated). It lets a plugin declare the
-kinds of work it does so a client can pick a power tier per task type. The plugin only
-**suggests** a tier; central approves it and the client chooses. Reading `task_types` never
-authorizes a charge, and an unmarked capability or legacy plugin defaults to Habitual.
+kinds of work it does (its domains) so a client can pick a power tier per task type. A task type
+covers the guides (skills) and tools (capabilities) in which the plugin wants that tier to do the
+work. Entering a domain — loading one of its covered guides or calling one of its covered tools —
+makes the Host discard lower-model work and restart on the domain's tier. A guide shared across
+kinds of work must stay unmarked: covering it in one task type would move all work that loads it
+into that domain. The plugin only **suggests** a tier; central approves it and the client chooses.
+Reading `task_types` never authorizes a charge, and an unmarked capability, unmarked guide or
+legacy plugin defaults to Habitual.
 
 ```json
 "task_types": [
@@ -252,7 +267,17 @@ authorizes a charge, and an unmarked capability or legacy plugin defaults to Hab
     "label": {"es": "Pieza con producto", "en": "Product piece"},
     "description": "Composition, creative direction, packaging check.",
     "recommended_power": "maxima",
-    "covers": {"capabilities": ["brand_studio.image.place_product"]}
+    "covers": {
+      "capabilities": ["brand_studio.image.place_product"],
+      "skills": ["piece-with-product"]
+    }
+  },
+  {
+    "id": "brand_studio.brand_kit",
+    "label": {"es": "Kit de marca", "en": "Brand kit"},
+    "description": "Build a brand kit from the source documents.",
+    "recommended_power": "alta",
+    "covers": {"skills": ["brand-kit"]}
   }
 ]
 ```
@@ -263,17 +288,62 @@ authorizes a charge, and an unmarked capability or legacy plugin defaults to Hab
 | `task_types[].label` | locale to text map, at least one entry, values 1–80 characters; `es` or `en` must be present |
 | `task_types[].description` | 1–500 characters |
 | `task_types[].recommended_power` | `habitual`, `alta` or `maxima` (`RecommendedPower`) |
-| `task_types[].covers` | `TaskTypeCoverage` with `capabilities`, at least one entry, each the `id` of a capability declared in this manifest |
+| `task_types[].covers` | `TaskTypeCoverage` with `capabilities` and/or `skills`, at least one entry across the two; each capability is the `id` of a capability declared in this manifest; each skill matches `^[a-z][a-z0-9-]{0,63}$` |
 
-Every covered capability must exist in the same manifest; a foreign or unknown id is rejected
-naming it. A capability may be covered by at most one task type, and task type ids must not
-repeat. An empty list is rejected: omit `task_types` or use `null`. Unknown keys are rejected
-on both the descriptor and its coverage.
+`covers.capabilities` defaults to `[]` and `covers.skills` defaults to `[]`; at least one of the
+two must be non-empty (`task type covers must list at least one capability or skill`), and neither
+list may repeat an entry. Every covered capability must exist in the same manifest; a foreign or
+unknown id is rejected naming it. A capability and a skill may each belong to at most one task
+type of the manifest; covering either a second time is rejected naming both task types. Skills
+live in files, so the manifest model checks only their name shape and uniqueness: the CLI
+`validate` and `pack` commands (and `validate_plugin_dir`/`pack_plugin`) require every
+`covers.skills` entry to exist as `skills/<name>/SKILL.md` in the plugin directory with
+frontmatter `name` equal to the folder name, otherwise reporting
+`task type <id> covers unknown skill <name>`. Task type ids must not repeat. An empty list is
+rejected: omit `task_types` or use `null`. Unknown keys are rejected on both the descriptor and
+its coverage.
 
-Omitting `task_types` keeps the manifest's canonical signing payload unchanged:
-`model_dump(mode="json")` includes the field (`null` when not stated), while dumps that
-exclude `None` values (`to_file` and the documented signing payload) omit it. Upgrade the
-Host before installing packages with this field.
+Omitting `task_types` keeps the manifest's canonical signing payload unchanged, and an absent
+`skills` list is omitted by dumps that exclude `None` or defaults (`to_file` and the documented
+signing payload), so a 0.15.0-shaped manifest with capability-only coverage keeps a byte-identical
+payload. `model_dump(mode="json")` includes `task_types` (`null` when not stated) and the default
+empty `skills`. Upgrade the Host before installing packages with this field or `covers.skills`.
+
+## Routines
+
+`manifest.routines` is optional (default `None` = not stated). It declares recurring work born in
+one of the plugin's domains (task types), for example the Monday report:
+
+```json
+"routines": [{
+  "id": "nutria_instagram.monday_report",
+  "task_type": "nutria_instagram.report",
+  "label": {"es": "Informe del lunes", "en": "Monday report"},
+  "description": "Weekly Instagram report for the team group.",
+  "objective": "Prepare last week's Instagram report for the team group.",
+  "default_schedule": {"cadence": "weekly", "weekday": "monday", "time": "09:00"},
+  "default_enabled": false
+}]
+```
+
+The brand enables a routine in its panel; the Host creates the task at the scheduled time with
+`objective` as the task's objective. The plugin only declares the default schedule and default
+enabled state.
+
+| Field | Contract |
+|---|---|
+| `routines[].id` | fully qualified `<plugin_id with "-" replaced by "_">.<slug>`, slug `^[a-z][a-z0-9_]{0,63}$`; the prefix must match the declaring manifest's `id`; unique among routines |
+| `routines[].task_type` | the `id` of a task type declared in this manifest |
+| `routines[].label` | same rules as task type labels: locale to text map, at least one entry, values 1–80 characters, `es` or `en` present |
+| `routines[].description` | 1–500 characters |
+| `routines[].objective` | 1–1000 characters of plain text written by the plugin author, used verbatim as the task's objective; no templating or placeholders |
+| `routines[].default_schedule` | `RoutineSchedule`: `cadence` is `daily`, `weekly` or `monthly`; `time` is 24-hour `HH:MM` in the brand's local time; `weekday` is `monday` through `sunday` and is required for `weekly` and forbidden otherwise; `day_of_month` is an integer 1–28 and is required for `monthly` and forbidden otherwise |
+| `routines[].default_enabled` | strict boolean, default `false` |
+
+An empty `routines` list is rejected: omit the field or use `null`. Unknown keys are rejected on
+the routine and on the schedule. When `routines` is absent, dumps that exclude `None` values
+(`to_file` and the documented signing payload) omit it, so manifests without routines keep their
+canonical payload. Upgrade the Host before installing packages with this field.
 
 ## World provider descriptor
 
