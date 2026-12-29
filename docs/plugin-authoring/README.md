@@ -1,6 +1,6 @@
 # Plugin authoring guide
 
-**Last verified against SDK 0.16.0** (manifest schema `6.0`).
+**Last verified against SDK 0.17.0** (manifest schema `6.0`).
 
 This is the entry point for a fresh session that has to build or update a Nutria plugin. Read it top to
 bottom once, then your brief in [briefs/](briefs/). The existing plugins are listed in
@@ -96,7 +96,7 @@ connection file, so for an MCP plugin change `runtime_types` and add the files b
 | `manifest.task_types` | optional kinds of work with recommended power tiers, section 4.9 |
 | `manifest.routines` | optional recurring work born in one of the plugin's domains, section 4.10 |
 | `manifest.reviewable_actions` | customer-message style delivery, section 5.7 |
-| `manifest.operator_profiles` | level-2 server domains, section 4.8 |
+| `manifest.operator_profiles` | independent UNIX server profiles, layers and roles, section 4.8 |
 | `manifest.admin_extensions`, `manifest.admin_flows` | section 9 |
 | `manifest.mcp_server_entry` | informational; the Host launches the file named by the connection endpoint |
 | `manifest.homepage`, `manifest.license` | optional |
@@ -317,7 +317,7 @@ Return the shared wire object built by `connection_health(...)`:
 | `checked_at` | timezone-aware datetime, an ISO-8601 string on the wire; the helper sets it to now UTC |
 | `detail` | model-safe text, at most 500 characters. Never put a secret, token, password, full header or unnecessary personal data here: the Host may show it to the model |
 | `human_action` | at most 500 characters: what a person must do, or `null` when nobody has to act |
-| `facts` | flat provider facts, at most 32 keys, each a string, number, boolean or `null`; no nested objects, lists or secrets |
+| `facts` | flat provider facts, at most 32 keys, scalar values only except `guarantees` (up to 64 distinct printable string labels, 1–200 characters). Keep objects and secrets out |
 
 | Situation | `state` |
 |---|---|
@@ -604,63 +604,72 @@ The codes are `unknown_family_root`, `family_data_invalid`, `unknown_family_majo
 `:<detail>` naming the verb, field or media type.
 Family data and the validator are generic; the SDK contains no shipping logic.
 
-### 4.8 Operator profiles (level 2)
+### 4.8 UNIX server operator profiles (level 2)
 
-`manifest.operator_profiles` declares a level-2 **server** (ADR-0022): the application kind, user
-and group, the application root, git-excluded bulk paths, the database, the layer-2 services, smoke
-checks, the supported layers (`0..3`: observe/work/services/administration) and per-layer resource
-limits and windows, plus the role capabilities a store grant can approve. There are no declared
-paths, closed operations or command catalogues any more: the layer's UNIX identity is the
-permission, and access lives only inside the entry window (an OpenSSH certificate per entry). The
-full contract and the `wordpress-server` sample are in
-[operator-profiles.md](../operator-profiles.md); the SDK module is
+`manifest.operator_profiles` declares a level-2 **UNIX server** (ADR-0025) with no required
+website, git, SQL or PHP stack. A profile keeps `transports`, `roles`, `fingerprint`,
+`layer_configs`, `bulk_paths`, optional typed `smoke_checks`, `layer2_services` and an optional
+`workspace_root` (absolute non-root POSIX path, or `null` for a utility without a workspace).
+There is no application kind, application user/group or database field. Layers are **independent
+identity templates**, never cumulative: `0` observe, `1` work, `2` services, `3` administration
+imply no inheritance; actual access comes from the selected UNIX identity, groups, ACLs and
+delegated privileges. The full contract and the `unix-server` sample are in
+[unix-operator.md](../unix-operator.md); the SDK module is
 `src/nutria_plugin/operator.py::OperatorProfile`.
 
 ```json
 "operator_profiles": [{
-  "id": "wordpress-server",
-  "domain_ref": "content.wordpress",
+  "id": "unix-server",
+  "domain_ref": "external.unix",
   "transports": ["ssh", "ssm"],
-  "application_kind": "wordpress",
-  "application_user": "www-data",
-  "application_group": "www-data",
-  "application_root": "/var/www/wordpress",
-  "bulk_paths": ["wp-content/uploads", "wp-content/cache"],
-  "database": {"kind": "mariadb", "name": "wordpress"},
-  "layer2_services": ["nginx", "php8.2-fpm"],
+  "workspace_root": "/srv/site",
+  "bulk_paths": ["uploads", "cache"],
+  "layer2_services": ["sshd"],
   "smoke_checks": [{
     "id": "home-status", "kind": "url_status",
     "url": "https://example.test/", "expected_codes": [200, 301, 302]
   }],
-  "supported_layers": [0, 1],
+  "supported_layers": [0, 1, 2, 3],
   "layer_configs": [{
     "layer": 1, "cpu_quota": "100%", "memory_max": "1G", "tasks_max": 512,
     "window_default_seconds": 3600, "window_max_seconds": 7200
   }],
   "roles": {
-    "open": "acme.session.open", "read": "acme.theme.read",
-    "write": "acme.theme.write", "exec": "acme.operator.exec",
+    "open": "acme.session.open", "read": "acme.files.read",
+    "write": "acme.files.write", "exec": "acme.shell.exec",
     "close": "acme.session.close", "rollback": "acme.session.rollback",
-    "reconcile": "acme.operator.status", "status": "acme.operator.status"
+    "reconcile": "acme.server.status", "status": "acme.server.status"
   }
 }]
 ```
 
-Rules that the manifest enforces: `application_root` is absolute and canonical; bulk paths are
-relative to it or absolute inside it, with no `.`/`..`, empty segments or backslashes; a layer
-window maximum never exceeds the layer ceiling (0/1 ≤ 2 h, 2 ≤ 1 h, 3 ≤ 30 min); every role names a
-capability that exists in the manifest and is not offered to `public_customer`. Call
-`check_operator_profiles(manifest["operator_profiles"], capabilities=...)` in your tests,
-`normalize_operator_layer(...)`/`profile.supports_layer(...)` to resolve the entry layer and
-`operator_absolute_path(profile.application_root, path)` for runtime paths. The close returns
-`SessionFacts` at `operation_facts.session_facts`; see the facts table in section 5.4.
+Rules that the manifest enforces: `workspace_root` is optional, absolute, non-root and canonical;
+non-empty `bulk_paths` require a workspace and are relative to it or absolute inside it, with no
+`.`/`..`, empty segments or backslashes; a layer window maximum never exceeds the layer ceiling
+(0/1 ≤ 2 h, 2 ≤ 1 h, 3 ≤ 30 min); every role names a capability that exists in the manifest and
+is not offered to `public_customer`. Utilities without a workspace leave `workspace_root` as
+`null` (or omitted) and use shell/files as their UNIX identity without global changes. Call
+`check_operator_profiles(manifest["operator_profiles"], capabilities=...)` in your tests and
+`operator_absolute_path(profile.workspace_root, path)` for runtime workspace paths. The close
+returns `SessionFacts` at `operation_facts.session_facts`; see the facts table in section 5.4.
+Bind optional `list`, `delete`, `elevate` and `revoke` roles to the corresponding capabilities
+when provided. Keep connection health available to the Host only.
 
-Store-specific profiles declare `settings_slots` (`application_root`, `application_user`,
-`application_group`, `database_name`, `site_urls`, `service`, `log_path`) and call
-`bind_operator_profile(profile, settings)` once at startup; the helper fills the values and
-re-validates the bound profile (no `model_construct` or validator bypass).
+Store-specific profiles declare `settings_slots` — only `workspace_root`, `site_urls`, `service`
+and `log_path` — and call `bind_operator_profile(profile, settings)` once at startup; the helper
+fills the values and re-validates the bound profile (no `model_construct` or validator bypass).
 `structural_fingerprint(profile)` is the grant hash that ignores settings values;
 `bound_fingerprint(bound)` is the effective profile hash.
+
+`OperatorEntry` records the request (`server_ref`, `profile_id`, `layer`, `justification` and
+optional `window_seconds`) plus Host-frozen `host`, `bound_fingerprint`, `expires_at` and
+optional `workspace_root`/`domain_ref`. Duration resolves against the profile layer default and
+maximum (`operator_window_seconds`, `profile.window_seconds`, `entry.effective_window_seconds`).
+`OperatorHealthFacts` reports one provider account per UNIX identity with `profile_id`,
+`server_ref`, `host`, `user`, `layer`, `connection_mode` (`existing`/`managed`), nullable
+`workspace_root`, `bound_fingerprint` (exact destination including pinned key and route,
+effective identity/user/layer and policy), `structural_fingerprint`, and `guarantees` (list of
+strings naming what can actually be verified).
 
 ### 4.9 Task types and power tiers
 
@@ -857,7 +866,7 @@ Return facts under `operation_facts` in the structured result
 | `facts.phase` | `single`, `accepted`, `delivered` |
 | `facts.receipt_kinds` | exactly the declared receipts, only on a confirmed mutation |
 | `facts.provider_receipt` | provider identifiers (waybill, message id) |
-| `facts.session_facts` | typed level-2 close facts (`entry_ref`, file counts, diff, commits, verification, rollback, reconciliation); may also arrive as `provider_receipt.session_facts`, see [operator-profiles.md](../operator-profiles.md) |
+| `facts.session_facts` | typed level-2 close facts (`entry_ref`, file counts, diff, commits, verification, rollback, reconciliation); may also arrive as `provider_receipt.session_facts`, see [unix-operator.md](../unix-operator.md) |
 | `facts.reconciliation_ref` | how to look the operation up again |
 | `facts.prepared_action_id`, `facts.interaction_ref` | Host lineage; plugins leave them unset |
 | `facts.provider_usage` | optional provider usage and native cost facts; observational only, allowed on reads and writes |
@@ -1059,13 +1068,16 @@ The SDK ships contract helpers, **not** a fake provider: you write the fake in y
 | `apply_attribute_operation(...)` | oracle for hierarchical writes |
 | `check_family_conformance(capability)` | every `implements` entry matches the packaged family data (returns violation codes) |
 | `load_family(root, major)`, `family_verb(verb_ref)`, `FamilyDefinition`, `FamilyVerb` | read the family fields and the `conformance_vectors` your tests run |
-| `check_operator_profile(profile, capabilities=…)`, `check_operator_profiles(profiles, capabilities=…)` | operator server profiles, layers, windows, bulk paths, smoke checks and role capabilities conform; returns stable codes |
+| `check_operator_profile(profile, capabilities=…)`, `check_operator_profiles(profiles, capabilities=…)` | UNIX server profiles, independent layers, windows, optional workspace root, bulk paths, smoke checks and role capabilities conform; returns stable codes |
 | `assert_operator_profiles(...)`, `OperatorProfileError` | the same check raising every violation |
 | `bind_operator_profile(profile, settings)`, `OperatorProfileBindingError` | fill declared settings slots and re-validate |
 | `structural_fingerprint(profile)`, `bound_fingerprint(bound)` | grant hash and effective hash |
-| `operator_absolute_path(root, path)`, `operator_path_within(root, path)` | a runtime path is inside the declared domain; no traversal |
+| `operator_absolute_path(root, path)`, `operator_path_within(root, path)` | a runtime path is inside the workspace root; no traversal |
+| `operator_window_seconds(profile, layer, requested)`, `profile.window_seconds(layer, requested)`, `OperatorEntry.effective_window_seconds(profile)` | resolve and bound the entry duration against the independent layer window |
+| `check_operator_entry(entry, profile=…)`, `parse_operator_entry(value)`, `OperatorEntryError` | typed entry validation, duration and Host-frozen fields |
+| `check_operator_health_facts(value)`, `parse_operator_health_facts(value)`, `OperatorHealthFactsError` | typed per-UNIX-identity account health facts |
 | `check_session_facts(value)`, `parse_session_facts(value)`, `extract_session_facts(result)` | typed close facts; `SessionFactsError` carries the violations |
-| `OPERATOR_PROFILE_CONFORMANCE_VECTORS`, `OPERATOR_PATH_CONFORMANCE_VECTORS`, `SESSION_FACTS_CONFORMANCE_VECTORS` | shared operator cases both sides run |
+| `OPERATOR_PROFILE_CONFORMANCE_VECTORS`, `OPERATOR_PATH_CONFORMANCE_VECTORS`, `OPERATOR_ENTRY_CONFORMANCE_VECTORS`, `OPERATOR_HEALTH_FACTS_CONFORMANCE_VECTORS`, `SESSION_FACTS_CONFORMANCE_VECTORS` | shared operator cases both sides run |
 | `ownership_from_event_payload(payload)` | your event payload is understood |
 | `account_ref()`, `account_environment()`, `plugin_state_dir(default)` | the process reads its account and writes only under the Host state directory |
 | `connection_health(...)`, `parse_connection_health(value)` | the health tool returns the shared object and the Host reads it; errors use `ConnectionHealthError.code` |
@@ -1093,10 +1105,14 @@ Required test set (see `MRW:tests/`):
    run the `conformance_vectors` from `family_verb(verb_ref)` against your fake provider. For
    `shipping@1` tracking this includes the `delivered` and `incident` cases and the rule that a later
    event wins.
-10. Operator profiles: run the three operator conformance vector sets, then test path traversal and
-    an absolute path outside `application_root`, a second entry on a claimed path, an over-granting
-    server, a dirty open, a rollback conflict, a failing smoke check with and without automatic
-    rollback, and a close that reports `SessionFacts` for each verification state.
+10. UNIX operator profiles: run the five operator conformance vector sets, then test path
+    traversal and an absolute path outside `workspace_root`, a utility profile without a
+    workspace, independent layers (including a non-contiguous supported subset), duration
+    resolution against the layer default/maximum, a second entry on a claimed path, an
+    over-granting server, a dirty open, a rollback conflict, a failing smoke check with and
+    without automatic rollback, a close that reports `SessionFacts` for each verification state,
+    and an `OperatorHealthFacts` report per UNIX identity for both `existing` and `managed`
+    connections.
 
 Fake provider pattern: replace the single transport function of your server
 (`_gateway_request`, `_soap_call_sagec` in `MRW:mcp_server/server.py`) with a recording fake, or inject
@@ -1134,7 +1150,7 @@ if __name__ == "__main__":
     mcp.run(transport="stdio")
 ```
 
-Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.16.0,<0.17`, `pytest`, `pytest-asyncio`,
+Minimum `plugin:pyproject.toml` dev group: `nutria-plugin>=0.17.0,<0.18`, `pytest`, `pytest-asyncio`,
 `ruff`; runtime: `mcp[cli]>=1.28.1,<2` and what you import. Commit `uv.lock`. CI: copy
 `MRW:.github/workflows/plugin-ci.yml` (tests, ruff, manifest/pyproject version equality, validate,
 pack).
@@ -1180,7 +1196,7 @@ restart the API if you installed by CLI while it was running (to verify whether 
 your case). The Host must run an SDK that accepts your manifest (`Host:pyproject.toml`; check its
 pin before releasing). A plugin that declares `capability.implements` needs the Host on SDK 0.10, one
 that uses `input.many`, `attachments`, `max_items` or `max_total_bytes` needs the Host on SDK 0.11, and
-one that declares `operator_profiles` or reports `SessionFacts` needs the Host on SDK 0.12, one
+one declaring UNIX operator profiles or the operator setup flow needs SDK 0.17.0, one
 that declares `capability.recommended_permission` needs the Host on SDK 0.13.1, one that
 declares `manifest.task_types` needs the Host on SDK 0.15.0, and one that declares
 `manifest.routines` or `covers.skills` needs the Host on SDK 0.16.0; upgrade
@@ -1209,7 +1225,7 @@ the Host before releasing that plugin.
 - Plugin version: semantic, bumped for every deployable change, with a `plugin:CHANGELOG.md` entry that
   states the observed problem. `plugin:pyproject.toml` mirrors it (`0.1.0-beta` ↔ `0.1.0b0`, checked
   in CI).
-- SDK: schema `6.0` only. Pin `nutria-plugin>=0.16.0,<0.17` and **refresh the lock**. A loose floor with
+- SDK: schema `6.0` only. Pin `nutria-plugin>=0.17.0,<0.18` and **refresh the lock**. A loose floor with
   an old lock makes CI validate older rules than the Host enforces. On 2026-11-28 all four plugin
   repositories lock 0.8.0.
 - Pre-1.0 minor SDK releases can tighten validation (`CHANGELOG.md`, 0.8.0). On upgrade: read the
@@ -1316,3 +1332,13 @@ An SDK change is not finished until this guide matches (see `CONTRIBUTING.md`).
 
 When it fails on the version line: re-read the changelog, update the affected sections and briefs, then
 change the line. Changing only the line defeats the purpose.
+
+
+## Operator setup
+
+Declare a single `admin_flows` item with kind `operator_setup`, placement `plugins.detail` and
+a JSON `schema_path` under `assets/` alongside `operator_profiles`. Use a profile declared in the same manifest.
+The Host presents the setup to the owner, renders only trusted controls, and keeps the entry
+register and grant checks independent of setup. The plugin supplies its form and generates
+reviewable plans. A setup action is never an agent capability. Do not send private credentials
+through form values, logs, downloads or review text.

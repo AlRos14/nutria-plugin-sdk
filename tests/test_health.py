@@ -374,3 +374,14 @@ def test_connection_health_round_trip_preserves_checked_at_instant():
 
     assert parsed.checked_at.utcoffset() == timedelta(0)
     assert parse_connection_health(parsed.model_dump(mode="json")).checked_at == parsed.checked_at
+
+
+def test_verified_guarantees_roundtrip_without_arbitrary_structures():
+    facts = {"guarantees": ["entry_expiry", "pinned_key"], "workspace_root": None}
+    assert parse_connection_health(connection_health("ok", "verified", facts=facts)).facts == facts
+    for invalid in (
+        {"other": ["one"]}, {"guarantees": [""]}, {"guarantees": ["one", "one"]},
+        {"guarantees": ["a" * 201]}, {"guarantees": [str(i) for i in range(65)]},
+    ):
+        with pytest.raises(ValueError):
+            ConnectionHealth.model_validate(_health_payload(facts=invalid))

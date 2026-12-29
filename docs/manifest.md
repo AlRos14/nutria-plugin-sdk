@@ -2,7 +2,7 @@
 
 `plugin.json` is the single source of truth for plugin identity, runtime,
 capability authority, prepared-action provider defaults, provider topology,
-accounts, connection health, task types, routines, and level-2 operator profiles. SDK 0.16.0 accepts
+accounts, connection health, task types, routines, and level-2 operator profiles. SDK 0.17.0 accepts
 exactly schema `6.0`; older schemas and unknown fields fail validation.
 
 ## Required top-level fields
@@ -222,7 +222,9 @@ continues to carry semantic identity. `requires_provenance` stays independent.
 | skill frontmatter with `triggers` (or any unknown key) | `triggers` |
 | reviewable action referencing unknown or mis-typed capabilities | existing reviewable errors |
 | `health.tool` without a matching `capability.tool` | `must be a declared capability tool` |
-| operator bulk path traversal or outside `application_root` | `OPERATOR_PROFILE_PATH_TRAVERSAL` / `OPERATOR_PROFILE_PATH_OUTSIDE_APPLICATION_ROOT` |
+| operator bulk path traversal or outside `workspace_root` | `OPERATOR_PROFILE_PATH_TRAVERSAL` / `OPERATOR_PROFILE_PATH_OUTSIDE_WORKSPACE_ROOT` |
+| operator bulk paths without a `workspace_root` | `OPERATOR_PROFILE_PATH_OUTSIDE_WORKSPACE_ROOT` |
+| operator relative or root `/` `workspace_root` | `OPERATOR_PROFILE_WORKSPACE_ROOT_INVALID` |
 | operator layer window above the layer ceiling | `OPERATOR_PROFILE_INVALID_LAYER_WINDOW` |
 | operator role naming a capability not in the manifest | `OPERATOR_PROFILE_ROLE_UNKNOWN_CAPABILITY` |
 | operator layer config for an unsupported layer | `OPERATOR_PROFILE_LAYER_CONFIG_UNSUPPORTED` |
@@ -402,56 +404,59 @@ and declare their actual `read` or `write` mutation scope. See
 ## Operator profiles
 
 `operator_profiles` is optional and validated by one generic mechanism
-(`src/nutria_plugin/operator.py::check_operator_profiles`). Since SDK 0.13.0 (ADR-0022) a profile
-declares a **server**, not paths and operations: the application kind (`wordpress`, `odoo`,
-`generic`), application user/group and `application_root`, git-excluded `bulk_paths`, the database
-(`kind`/`name`), `layer2_services`, smoke checks, the `supported_layers` (`0..3`:
-observe/work/services/administration) and per-layer `layer_configs` (systemd-style `cpu_quota`,
-`memory_max`, `tasks_max` and entry window default/maximum; layers 0/1 at most 2 h, layer 2 at
-most 1 h, layer 3 at most 30 min). The role map (`open`/`read`/`write`/`exec`/`close`/`rollback`/
-`reconcile`/`status`) names capabilities that must exist in the same manifest; there is no command
-catalogue any more — the layer's UNIX identity is the permission. A settings-bound profile declares
-`settings_slots` (`application_root`, `application_user`, `application_group`, `database_name`,
-`site_urls`, `service`, `log_path`) and is filled by `bind_operator_profile`.
+(`src/nutria_plugin/operator.py::check_operator_profiles`). A profile declares a generic
+**UNIX server**, not paths, operations, applications or databases: optional `workspace_root`
+(absolute non-root POSIX path or `null`), git-excluded `bulk_paths` inside that root, the
+`layer2_services`, optional smoke checks, the independent `supported_layers` (`0..3`:
+observe/work/services/administration — numbers are independent identity templates, never
+cumulative) and per-layer `layer_configs` (systemd-style `cpu_quota`, `memory_max`, `tasks_max`
+and entry window default/maximum; layers 0/1 at most 2 h, layer 2 at most 1 h, layer 3 at most
+30 min). No website, git repository, SQL database or PHP installation is required. The role map
+(`open`/`read`/`write`/`exec`/`close`/`rollback`/`reconcile`/`status`) names capability ids that
+must exist in the same manifest; the layer's UNIX identity is the permission. A settings-bound
+profile declares `settings_slots` (`workspace_root`, `site_urls`, `service`, `log_path`) and is
+filled by `bind_operator_profile`.
 
 ```json
 "operator_profiles": [{
-  "id": "wordpress-server",
-  "domain_ref": "content.wordpress",
+  "id": "unix-server",
+  "domain_ref": "external.unix",
   "transports": ["ssh", "ssm"],
-  "application_kind": "wordpress",
-  "application_user": "www-data",
-  "application_group": "www-data",
-  "application_root": "/var/www/wordpress",
-  "bulk_paths": ["wp-content/uploads", "wp-content/cache"],
-  "database": {"kind": "mariadb", "name": "wordpress"},
-  "layer2_services": ["nginx", "php8.2-fpm"],
+  "workspace_root": null,
+  "layer2_services": ["sshd", "cron"],
   "smoke_checks": [
-    {"id": "home-status", "kind": "url_status", "url": "https://nutrivip.example/",
+    {"id": "home-status", "kind": "url_status", "url": "https://server.example/",
      "expected_codes": [200, 301, 302]}
   ],
-  "supported_layers": [0, 1],
+  "supported_layers": [0, 1, 2, 3],
   "layer_configs": [
     {"layer": 1, "cpu_quota": "100%", "memory_max": "1G", "tasks_max": 512,
      "window_default_seconds": 3600, "window_max_seconds": 7200}
   ],
   "roles": {
-    "open": "wp.session.open", "read": "wp.theme.read", "write": "wp.theme.write",
-    "exec": "wp.operator.exec", "close": "wp.session.close",
-    "rollback": "wp.session.rollback", "reconcile": "wp.operator.status",
-    "status": "wp.operator.status"
+    "open": "unix.session.open", "read": "unix.files.read", "write": "unix.files.write",
+    "exec": "unix.shell.exec", "close": "unix.session.close",
+    "rollback": "unix.session.rollback", "reconcile": "unix.server.status",
+    "status": "unix.server.status"
   }
 }]
 ```
 
-`bulk_paths` are relative to `application_root` or absolute inside it; `.`/`..`, empty segments,
-backslashes and absolute paths outside the root are rejected. A role capability offered to
-`public_customer` is rejected: level 2 is internal-only.
+`bulk_paths` are relative to `workspace_root` or absolute inside it; `.`/`..`, empty segments,
+backslashes and absolute paths outside the root are rejected, and non-empty bulk paths require a
+`workspace_root`. Utilities without a workspace use shell/files as their UNIX identity and make
+no global changes. A role capability offered to `public_customer` is rejected: level 2 is
+internal-only.
 
 `OperatorProfile.fingerprint()` is the stable hash the Host stores in a grant.
 `structural_fingerprint()` ignores declared settings values; `bound_fingerprint()` includes the
-bound values. See [operator-profiles.md](operator-profiles.md) for the complete contract, settings
-binding, session facts and the conformance vectors.
+bound values. `OperatorEntry` records the requested `server_ref`, `profile_id`, `layer`,
+`justification` and optional `window_seconds` plus Host-frozen `host`, `bound_fingerprint`,
+`expires_at` and optional `workspace_root`/`domain_ref`. `OperatorHealthFacts` reports one
+provider account per UNIX identity with `profile_id`, `server_ref`, `host`, `user`, `layer`,
+`connection_mode` (`existing`/`managed`), nullable `workspace_root`, `bound_fingerprint`,
+`structural_fingerprint` and `guarantees`. See [unix-operator.md](unix-operator.md) for the
+complete contract, settings binding, duration, session facts and conformance vectors.
 
 ## Paths and settings
 

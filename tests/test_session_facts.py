@@ -32,15 +32,15 @@ def test_session_vectors_match_the_reference_rule() -> None:
 def test_closed_session_facts_are_typed() -> None:
     facts = SessionFacts.model_validate(_session_facts_payload())
 
-    assert facts.entry_ref == "entry:nutrivip:wp-child-theme:1"
+    assert facts.entry_ref == "entry:nutrivip:server:1"
     assert facts.files.created == 1
     assert facts.files.modified == 2
     assert facts.claimed_paths == 3
     assert facts.verification.state == "verified"
     assert [item.check_id for item in facts.verification.checks] == [
         "home-status",
-        "php-fatal",
-        "php-fpm",
+        "error-log",
+        "sshd",
     ]
     assert facts.rollback is None
 
@@ -154,8 +154,15 @@ def test_parse_session_facts_accepts_json_and_reports_stable_codes() -> None:
 
 
 def test_session_facts_reject_unknown_fields() -> None:
-    payload = {**_session_facts_payload(), "remote_paths": ["wp-content/themes/x"]}
+    payload = {**_session_facts_payload(), "remote_paths": ["docs/readme.txt"]}
 
+    with pytest.raises(SessionFactsError) as error:
+        parse_session_facts(payload)
+    assert SESSION_FACTS_MALFORMED in "".join(error.value.violations)
+
+
+def test_recovery_extension_cannot_bypass_the_typed_receipt() -> None:
+    payload = {**_session_facts_payload(), "unverified_restoration": {"status": "verified"}}
     with pytest.raises(SessionFactsError) as error:
         parse_session_facts(payload)
     assert SESSION_FACTS_MALFORMED in "".join(error.value.violations)

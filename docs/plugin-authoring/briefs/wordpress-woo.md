@@ -40,19 +40,22 @@ They must be released before the Woo migration uses them. Do not put a family de
 an SDK 0.8.0 manifest. Until then, existing Host tools remain authoritative and the plugin must not offer duplicate
 catalogue or order capabilities.
 
-## Level-2 server operator (SDK 0.13+, ADR-0022)
+## Level-2 UNIX server operator (SDK 0.16+, ADR-0025)
 
-ADR-0022 adds a second WordPress path that is not a capability family: a server-operator profile
-for the whole WordPress installation. Declare `manifest.operator_profiles` (profile id
-`wordpress-server` is the sample, not a reserved name) with the application kind/user/group/root,
-git-excluded bulk paths (uploads, caches), the database, smoke checks, the supported layers
-(observe/work first) and per-layer limits/windows, plus the role map. There is no command
-catalogue: the agent runs binaries as its layer user and the kernel decides. The full contract and
-a complete sample manifest are in [operator-profiles.md](../../operator-profiles.md); use
-`check_operator_profiles` and `operator_absolute_path` in the plugin tests. WordPress content that
-lives in the database is outside the git receipt; layer 1 has the application's own power
-(including reading `wp-config.php`), so the output PII/secret policy and the register carry the
-protection.
+The server operator is a generic UNIX contract, not a WordPress application profile: there is no
+application kind/user/group or database field and no required website, git, SQL or PHP stack.
+Declare `manifest.operator_profiles` (profile id `unix-server` with `domain_ref: "external.unix"`
+is the sample, not a reserved name) with optional `workspace_root` (absolute non-root path or
+`null`), retained `bulk_paths`, `layer2_services`, optional typed smoke checks, independent
+`supported_layers` (`0..3`: observe/work/services/administration are independent identity
+templates, never cumulative), per-layer limits/windows and the role map to capability ids. There
+is no command catalogue: the agent runs commands as the selected UNIX identity and the kernel
+decides. The full contract and a complete sample manifest are in
+[unix-operator.md](../../unix-operator.md); use `check_operator_profiles`,
+`operator_absolute_path` and `OperatorHealthFacts` in the plugin tests. The reference case is a
+Linux server with SSH and no application installed; a WordPress workspace is only an optional
+place the operator can later manage. Any content inside the server remains subject to the output
+PII/secret policy and the register protection.
 
 ## Current Host behavior to preserve
 

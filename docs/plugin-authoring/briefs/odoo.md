@@ -47,15 +47,16 @@ The current SDK has no `odoo` or `erp` domain. Use a current allowed domain such
 when it accurately describes a capability. A future `erp` domain is planned, not available in schema 6.0; do not add
 it to a current manifest.
 
-## Level-2 addons operator (SDK 0.13+, phase 4.6)
+## Level-2 UNIX server operator (SDK 0.16+, phase 4.6)
 
-The `erp` domain exists since SDK 0.10 and is the domain reference for an Odoo server operator
-profile (ADR-0022). A later phase may declare `manifest.operator_profiles` for the whole Odoo
-installation: application kind `odoo`, the `odoo` application user/group, the application root,
-bulk paths (filestore/sessions), the PostgreSQL database, service and login-page smoke checks and
-the supported layers. Database migrations performed by a module update are outside the git
-receipt; a failed check goes to a person, not automatic rollback. Follow
-[operator-profiles.md](../../operator-profiles.md) when that phase starts; it does not change the
+A later phase may declare `manifest.operator_profiles` for a generic UNIX server operator: the
+optional `workspace_root` (absolute non-root or `null`), retained bulk paths, layer-2 services,
+service and login-page smoke checks, independent supported layers (`0..3` are independent
+identity templates, never cumulative) and per-layer limits/windows. There is no application
+kind/user/group or database field in the SDK or profile, and no required website, git, SQL or
+PHP stack. The profile is the common shell/files operator; Odoo-specific module updates and
+database work stay in the application domain outside it. Follow
+[unix-operator.md](../../unix-operator.md) when that phase starts; it does not change the
 read-only inventory described here.
 
 ## Store access

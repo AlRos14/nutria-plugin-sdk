@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from nutria_plugin.cli import main
+
+FIXTURE = Path(__file__).parent / "fixtures" / "manifest_0_17_unix_server.json"
 
 
 def test_cli_keygen(tmp_path, monkeypatch):
@@ -33,6 +36,16 @@ def test_cli_new_and_validate(tmp_path, monkeypatch):
 def test_cli_validate_invalid_dir(tmp_path):
     result = main(["validate", str(tmp_path)])
     assert result == 1
+
+
+def test_cli_validate_accepts_unix_operator_manifest(tmp_path):
+    plugin_dir = tmp_path / "unix-operator"
+    plugin_dir.mkdir()
+    (plugin_dir / "plugin.json").write_text(
+        FIXTURE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    assert main(["validate", str(plugin_dir)]) == 0
 
 
 def test_cli_pack(tmp_path, monkeypatch):

@@ -75,7 +75,7 @@ class HealthSpec(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-HealthFact = str | int | float | bool | None
+HealthFact = str | int | float | bool | list[str] | None
 
 
 class ConnectionHealth(BaseModel):
@@ -108,6 +108,16 @@ class ConnectionHealth(BaseModel):
         if len(value) > MAX_HEALTH_FACTS:
             raise ValueError(f"facts must contain at most {MAX_HEALTH_FACTS} keys")
         for key, item in value.items():
+            if isinstance(item, list) and (
+                key != "guarantees"
+                or len(item) > 64
+                or len(set(item)) != len(item)
+                or any(
+                    not word or word != word.strip() or len(word) > 200 or not word.isprintable()
+                    for word in item
+                )
+            ):
+                raise ValueError("Only guarantees may carry a bounded list of distinct labels")
             if isinstance(item, float) and not math.isfinite(item):
                 raise ValueError(f"fact {key!r} must be a finite number")
         return value

@@ -1,6 +1,6 @@
 # nutria-plugin SDK documentation
 
-Developer reference for SDK `0.16.0` and manifest schema `6.0`.
+Developer reference for SDK `0.17.0` and manifest schema `6.0`.
 
 | Document | Purpose |
 |---|---|
@@ -12,7 +12,7 @@ Developer reference for SDK `0.16.0` and manifest schema `6.0`.
 | [capability-families.md](capability-families.md) | Domain tree, family data format, `implements`, validator and `shipping@1` |
 | [outside-audience.md](outside-audience.md) | Capabilities offered to an outside audience, scoped to the conversation contact |
 | [reviewable-actions.md](reviewable-actions.md) | Host-owned drafts and external delivery |
-| [operator-profiles.md](operator-profiles.md) | Level-2 server domains, exact commands, session facts and operator error codes |
+| [unix-operator.md](unix-operator.md) | UNIX server operator profiles, independent layers, entries, health facts and session facts |
 | [python-api.md](python-api.md) | Public Python API |
 | [connection-types.md](connection-types.md) | Supported runtime/connection types |
 | [skill-format.md](skill-format.md) | Skill frontmatter and authoring |

@@ -86,10 +86,10 @@ The Host's ReceiptClassifier combines the declared contract and these facts into
 missing becomes `uncertain` and must be reconciled before any retry. `validate_operation_facts` rejects
 contradictions (see the error table).
 
-A level-2 operator close adds a typed `session_facts` object to these facts (entry, file counts, diff,
-commits, verification and rollback). It may be the top-level `session_facts` or arrive under
-`provider_receipt`; `OperationFacts` validates and lifts it. See
-[operator-profiles.md](operator-profiles.md).
+A level-2 UNIX server operator close adds a typed `session_facts` object to these facts (entry,
+file counts, diff, commits, verification and rollback). It may be the top-level `session_facts`
+or arrive under `provider_receipt`; `OperationFacts` validates and lifts it. See
+[unix-operator.md](unix-operator.md); the model is `src/nutria_plugin/operation_facts.py::OperationFacts`.
 
 ### Provider usage facts
 
@@ -282,6 +282,11 @@ aggressively. Return `connection_health(state, detail, human_action=..., facts=.
 `reauthentication_required` when the provider rejects credentials, `unreachable` on a network failure
 and `misconfigured` when required settings or secrets are missing. `detail` is shown to the model and
 must never contain a secret. `health.interval_seconds` defaults to 900 and is bounded to 60–86400.
+
+A UNIX server operator maps one provider account to one UNIX identity and reports the typed
+`OperatorHealthFacts` (`profile_id`, `server_ref`, `host`, `user`, `layer`, `connection_mode`,
+nullable `workspace_root`, `bound_fingerprint`, `structural_fingerprint` and `guarantees`); see
+[unix-operator.md](unix-operator.md).
 
 ## 9. Validation errors
 

@@ -254,7 +254,7 @@ def test_manifest_round_trip_keeps_the_recommendation(value: str) -> None:
     [
         "manifest_0_9_mrw.json",
         "manifest_0_10_email.json",
-        "manifest_0_13_wordpress_server.json",
+        "manifest_0_17_unix_server.json",
     ],
 )
 def test_older_manifests_without_the_field_load_unchanged(fixture: str) -> None:
@@ -267,8 +267,8 @@ def test_older_manifests_without_the_field_load_unchanged(fixture: str) -> None:
     assert all("recommended_permission" not in c for c in excluded["capabilities"])
 
 
-def _operator_manifest(recommendation: str, capability_id: str = "wp.theme.write") -> dict:
-    path = FIXTURES / "manifest_0_13_wordpress_server.json"
+def _operator_manifest(recommendation: str, capability_id: str = "unix.files.write") -> dict:
+    path = FIXTURES / "manifest_0_17_unix_server.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     for capability in data["capabilities"]:
         if capability["id"] == capability_id:
@@ -285,26 +285,26 @@ def test_without_asking_values_are_rejected_for_an_operator_role_capability(
     with pytest.raises(ValidationError) as excinfo:
         PluginManifest.model_validate(_operator_manifest(value))
     message = str(excinfo.value)
-    assert "wp.theme.write" in message
+    assert "unix.files.write" in message
     assert f"'{value}' while bound as operator" in message
     assert "operator" in message
 
 
 def test_ask_is_allowed_for_an_operator_role_capability() -> None:
     manifest = PluginManifest.model_validate(_operator_manifest("ask"))
-    capability = next(c for c in manifest.capabilities if c.id == "wp.theme.write")
+    capability = next(c for c in manifest.capabilities if c.id == "unix.files.write")
     assert capability.recommended_permission == "ask"
 
 
-# Every write-effect capability bound by a role of the 0.13 server profile in the
+# Every write-effect capability bound by a role of the 0.16 UNIX server profile in the
 # fixture (open/write/exec/close/rollback). The read-bound roles are covered by the
 # effect rule instead.
 _WRITE_ROLE_CAPABILITIES = [
-    "wp.session.open",
-    "wp.theme.write",
-    "wp.operator.exec",
-    "wp.session.close",
-    "wp.session.rollback",
+    "unix.session.open",
+    "unix.files.write",
+    "unix.shell.exec",
+    "unix.session.close",
+    "unix.session.rollback",
 ]
 
 
@@ -339,5 +339,5 @@ def test_without_asking_values_are_allowed_when_no_operator_profile_binds_it(
     data = copy.deepcopy(_operator_manifest(value))
     data["operator_profiles"] = []
     manifest = PluginManifest.model_validate(data)
-    capability = next(c for c in manifest.capabilities if c.id == "wp.theme.write")
+    capability = next(c for c in manifest.capabilities if c.id == "unix.files.write")
     assert capability.recommended_permission == value

@@ -1,24 +1,27 @@
 {
   "schema_version": "6.0",
-  "id": "nutria-wordpress-operator",
-  "name": "WordPress operator (test fixture)",
-  "version": "0.13.0",
-  "description": "Test fixture: a WordPress server operator profile (ADR-0022 layers) and its role capabilities. Not a shipped plugin.",
+  "id": "unix-server-operator",
+  "name": "UNIX server operator (test fixture)",
+  "version": "0.16.0",
+  "description": "Test fixture: a generic UNIX server operator profile with independent layer templates and its role capabilities. Not a shipped plugin.",
   "author": "Nutria",
   "runtime_types": [
     "remote_mcp"
   ],
+  "accounts": {
+    "mode": "multiple"
+  },
   "capabilities": [
     {
-      "id": "wp.theme.read",
-      "title": "Read a theme file",
-      "description": "Read one file inside the approved application root.",
+      "id": "unix.files.read",
+      "title": "Read a file",
+      "description": "Read one file inside the optional workspace or a path allowed by the UNIX identity.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "read",
       "effect_scope": "world",
-      "tool": "read_theme_file",
+      "tool": "read_unix_file",
       "requirements": {
         "authority": "read",
         "audience": [
@@ -31,22 +34,22 @@
       "produces": [
         {
           "result_path": ".file",
-          "resource_type": "wp.theme_file",
+          "resource_type": "unix.file",
           "output_name": "file",
           "data_class": "non_personal"
         }
       ]
     },
     {
-      "id": "wp.theme.write",
-      "title": "Write a theme file",
-      "description": "Create or edit one file inside the approved application root.",
+      "id": "unix.files.write",
+      "title": "Write a file",
+      "description": "Create or edit one file as the entry's UNIX identity.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "write",
       "effect_scope": "world",
-      "tool": "write_theme_file",
+      "tool": "write_unix_file",
       "requirements": {
         "authority": "write_internal",
         "audience": [
@@ -63,22 +66,22 @@
       "completion": {
         "evidence": "declared",
         "receipts": [
-          "wp.theme.changed"
+          "unix.file.changed"
         ],
         "basis": "confirmed_mutation",
         "targets": "single"
       }
     },
     {
-      "id": "wp.operator.exec",
-      "title": "Run an exact profile command",
-      "description": "Run one command run as the entry's layer user.",
+      "id": "unix.shell.exec",
+      "title": "Run a shell command",
+      "description": "Run a shell command as the entry's UNIX identity.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "write",
       "effect_scope": "world",
-      "tool": "run_operator_command",
+      "tool": "run_unix_command",
       "requirements": {
         "authority": "write_internal",
         "audience": [
@@ -90,23 +93,23 @@
       "exposure": "host",
       "non_callable_reason": {
         "code": "operator_entry_required",
-        "safe_summary": "Only an open operator entry may run a declared command."
+        "safe_summary": "Only an open operator entry may run a command as its UNIX identity."
       },
       "completion": {
         "evidence": "declared",
         "receipts": [
-          "wp.command.completed"
+          "unix.command.completed"
         ],
         "basis": "provider_outcome",
         "targets": "single"
       }
     },
     {
-      "id": "wp.session.open",
+      "id": "unix.session.open",
       "title": "Open an operator entry",
-      "description": "Open one entry for the approved profile and operation set.",
+      "description": "Open one entry for the approved profile and independent layer identity.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "write",
       "effect_scope": "world",
@@ -127,18 +130,18 @@
       "completion": {
         "evidence": "declared",
         "receipts": [
-          "wp.session.opened"
+          "unix.session.opened"
         ],
         "basis": "confirmed_mutation",
         "targets": "single"
       }
     },
     {
-      "id": "wp.session.close",
+      "id": "unix.session.close",
       "title": "Close an operator entry",
-      "description": "Commit the entry's own paths, report the diff and verify the smoke checks.",
+      "description": "Close one operator entry and report the verification facts.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "write",
       "effect_scope": "world",
@@ -159,18 +162,18 @@
       "completion": {
         "evidence": "declared",
         "receipts": [
-          "wp.session.closed"
+          "unix.session.closed"
         ],
         "basis": "verified_readback",
         "targets": "single"
       }
     },
     {
-      "id": "wp.session.rollback",
+      "id": "unix.session.rollback",
       "title": "Roll back an operator entry",
-      "description": "Revert the entry's own commit and report the rollback facts.",
+      "description": "Revert the entry's own change and report the rollback facts.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "write",
       "effect_scope": "world",
@@ -191,18 +194,18 @@
       "completion": {
         "evidence": "declared",
         "receipts": [
-          "wp.session.rolled_back"
+          "unix.session.rolled_back"
         ],
         "basis": "verified_readback",
         "targets": "single"
       }
     },
     {
-      "id": "wp.operator.status",
+      "id": "unix.server.status",
       "title": "Read an operator entry",
       "description": "Read the entry state and reconcile an accepted command.",
       "domains": [
-        "content.wordpress"
+        "external.unix"
       ],
       "effect": "read",
       "effect_scope": "world",
@@ -219,7 +222,7 @@
       "produces": [
         {
           "result_path": ".status",
-          "resource_type": "wp.operator_status",
+          "resource_type": "unix.server_status",
           "output_name": "status",
           "data_class": "non_personal"
         }
@@ -228,60 +231,49 @@
   ],
   "world_providers": [
     {
-      "id": "wp",
-      "title": "WordPress server",
-      "description": "The exact server domain an operator profile enters.",
+      "id": "unix",
+      "title": "UNIX server",
+      "description": "The exact UNIX server and identity an operator profile enters.",
       "resource_types": [
         {
-          "id": "wp.theme_file",
-          "title": "Theme file",
-          "description": "One file inside the approved child-theme domain.",
+          "id": "unix.file",
+          "title": "File",
+          "description": "One file inside the optional workspace or allowed path.",
           "identity_fields": [
             "path"
           ],
-          "inspect_capability": "wp.theme.read"
+          "inspect_capability": "unix.files.read"
         },
         {
-          "id": "wp.operator_status",
+          "id": "unix.server_status",
           "title": "Operator entry",
           "description": "The live or closed operator entry.",
           "identity_fields": [
             "entry_ref"
           ],
-          "inspect_capability": "wp.operator.status"
+          "inspect_capability": "unix.server.status"
         }
       ]
     }
   ],
   "operator_profiles": [
     {
-      "id": "wordpress-server",
-      "domain_ref": "content.wordpress",
+      "id": "unix-server",
+      "domain_ref": "external.unix",
       "transports": [
         "ssh",
         "ssm"
       ],
-      "application_kind": "wordpress",
-      "application_user": "www-data",
-      "application_group": "www-data",
-      "application_root": "/var/www/wordpress",
-      "bulk_paths": [
-        "wp-content/uploads",
-        "wp-content/cache"
-      ],
-      "database": {
-        "kind": "mariadb",
-        "name": "wordpress"
-      },
+      "workspace_root": null,
       "layer2_services": [
-        "nginx",
-        "php8.2-fpm"
+        "sshd",
+        "cron"
       ],
       "smoke_checks": [
         {
           "id": "home-status",
           "kind": "url_status",
-          "url": "https://nutrivip.example/",
+          "url": "https://server.example/",
           "expected_codes": [
             200,
             301,
@@ -289,20 +281,22 @@
           ]
         },
         {
-          "id": "php-fatal",
+          "id": "auth-log",
           "kind": "log_no_new_pattern",
-          "path": "wp-content/debug.log",
-          "pattern": "PHP Fatal error"
+          "path": "/var/log/auth.log",
+          "pattern": "Failed password"
         },
         {
-          "id": "php-fpm",
+          "id": "sshd",
           "kind": "service_active",
-          "service": "php8.2-fpm"
+          "service": "sshd"
         }
       ],
       "supported_layers": [
         0,
-        1
+        1,
+        2,
+        3
       ],
       "layer_configs": [
         {
@@ -320,17 +314,33 @@
           "tasks_max": 512,
           "window_default_seconds": 3600,
           "window_max_seconds": 7200
+        },
+        {
+          "layer": 2,
+          "cpu_quota": "150%",
+          "memory_max": "1G",
+          "tasks_max": 512,
+          "window_default_seconds": 1800,
+          "window_max_seconds": 3600
+        },
+        {
+          "layer": 3,
+          "cpu_quota": "200%",
+          "memory_max": "2G",
+          "tasks_max": 1024,
+          "window_default_seconds": 900,
+          "window_max_seconds": 1800
         }
       ],
       "roles": {
-        "open": "wp.session.open",
-        "read": "wp.theme.read",
-        "write": "wp.theme.write",
-        "exec": "wp.operator.exec",
-        "close": "wp.session.close",
-        "rollback": "wp.session.rollback",
-        "reconcile": "wp.operator.status",
-        "status": "wp.operator.status"
+        "open": "unix.session.open",
+        "read": "unix.files.read",
+        "write": "unix.files.write",
+        "exec": "unix.shell.exec",
+        "close": "unix.session.close",
+        "rollback": "unix.session.rollback",
+        "reconcile": "unix.server.status",
+        "status": "unix.server.status"
       }
     }
   ]

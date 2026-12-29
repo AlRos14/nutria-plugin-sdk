@@ -1,6 +1,6 @@
 # Python API reference
 
-SDK 0.16.0 exposes the strict schema 6.0 API.
+SDK 0.17.0 exposes the strict schema 6.0 API.
 
 ```python
 from nutria_plugin import (
@@ -157,15 +157,18 @@ echoing their values. `parse_connection_health` accepts a decoded object or its
 JSON object text. `manifest.health` is `HealthSpec(tool=..., interval_seconds=...)`,
 with a default interval of 900 seconds and bounds of 60–86400.
 
-## Operator server profiles and session facts
+## UNIX server operator profiles, entries, health facts and session facts
 
 ```python
 from nutria_plugin import (
-    OperatorLayer, OperatorProfile,
-    check_operator_profiles, check_session_facts,
+    OperatorLayer, OperatorProfile, OperatorSettingsSlot,
+    OperatorConnectionMode, OperatorEntry, OperatorHealthFacts,
+    check_operator_profiles, check_operator_entry,
+    check_operator_health_facts, check_session_facts,
     normalize_operator_layer, operator_layer_name,
-    operator_absolute_path, operator_path_within,
+    operator_absolute_path, operator_path_within, operator_window_seconds,
     bind_operator_profile, structural_fingerprint, bound_fingerprint,
+    parse_operator_entry, parse_operator_health_facts, parse_session_facts,
     OPERATOR_LAYER_NOT_GRANTED, OPERATOR_CERTIFICATE_EXPIRED,
     OPERATOR_ERROR_CODES,
 )
@@ -175,21 +178,35 @@ violations = check_operator_profiles(
     capabilities={capability.id: capability for capability in manifest.capabilities},
 )
 profile = manifest.operator_profiles[0]
-profile.supports_layer(1)          # True when layer 1 (work) is declared
+profile.supports_layer(1)          # True when independent layer 1 is declared
 profile.layer_config(1)            # declared limits/window, or the SDK default
+profile.window_seconds(1, 1800)    # requested duration checked against the layer maximum
 bound = bind_operator_profile(profile, settings_mapping)  # fills declared slots, re-validates
 name = operator_layer_name(OperatorLayer.WORK)            # "work"
-absolute = operator_absolute_path(profile.application_root, "wp-content/themes/child")
+absolute = operator_absolute_path(profile.workspace_root, "uploads/report.txt")
+entry = parse_operator_entry(entry_payload)
+facts = parse_operator_health_facts(health_payload)
 ```
 
 `check_operator_profile`/`check_operator_profiles` return stable `OPERATOR_PROFILE_*` codes;
 `OperatorProfileError` (raised by `assert_operator_profiles`) and
-`OperatorProfileBindingError` carry them in `.violations`. Since 0.13.0 (ADR-0022) the profile is a
-server profile — application kind/user/group/root, git-excluded bulk paths, database, layer-2
-services, smoke checks, supported layers and per-layer limits/windows — and the old
-path/operation/command-catalogue schema is removed. `SessionFacts` is also accepted inside
-`operation_facts.provider_receipt.session_facts` and lifted into the typed field; see
-[operator-profiles.md](operator-profiles.md).
+`OperatorProfileBindingError` carry them in `.violations`. Since 0.17.0 a profile is a generic
+UNIX server: optional `workspace_root` (absolute non-root path or `None`), retained `bulk_paths`,
+`layer2_services`, optional typed `smoke_checks`, `roles`, `transports`, independent
+`supported_layers` (0–3 are independent identity templates, never cumulative) and per-layer
+limits/windows. There is no application kind/user/group or database field, and no website, git,
+SQL or PHP requirement. Settings slots are only `workspace_root`, `site_urls`, `service` and
+`log_path`. Old application/database/path/command catalogues are removed without a shim.
+
+`OperatorEntry` carries the request fields `server_ref`, `profile_id`, `layer`, `justification`
+and optional `window_seconds`, plus Host-frozen `host`, `bound_fingerprint`, `expires_at` and
+optional `workspace_root`/`domain_ref`. Layers are independent and duration is validated against
+the layer hard ceiling and the profile's `window_max_seconds`.
+`OperatorHealthFacts` is the per-UNIX-identity account health contract: `profile_id`,
+`server_ref`, `host`, `user`, `layer`, `connection_mode` (`existing`/`managed`), nullable
+`workspace_root`, `bound_fingerprint`, `structural_fingerprint` and `guarantees`. `SessionFacts`
+is also accepted inside `operation_facts.provider_receipt.session_facts` and lifted into the
+typed field; see [unix-operator.md](unix-operator.md).
 
 ## Bundles and packaging
 

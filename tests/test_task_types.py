@@ -138,10 +138,10 @@ def test_default_is_none_not_stated() -> None:
             "c9c14acadd642619008ddc44a3f64906f271273e94ef936b0728158030a6fb9c",
         ),
         (
-            "manifest_0_13_wordpress_server.json",
-            "43c13f3d245718dfc154964059f3cd927e427f27eb839b6a10ff9f49f4d891d3",
-            "1461f0037f708709126dbe02a462c58838b74426806aac87c1fff46378c7e61a",
-            "3c3ff4ab4645d4da640a6b8b748462e6f8ca3de80711539d7d89473da784dc63",
+            "manifest_0_17_unix_server.json",
+            "5b5911019e60e159c7a2d8cd327dd599f77637864bf066e0d75a3925cfd25dfa",
+            "41f983e3cbd9bdc258c65b798b034de798a2214ced80ccf52a3b40c75a6b9956",
+            "78511df7b1003987ba81d1befb57f4ebbe67a28745c311e5589a8be3fcee1f8d",
         ),
     ],
 )

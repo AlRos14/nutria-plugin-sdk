@@ -2,7 +2,7 @@
 
 SDK for building, validating, signing, and packaging Nutria plugins.
 
-Release `0.16.0` accepts only manifest schema `6.0`. Capabilities use their real
+Release `0.17.0` accepts only manifest schema `6.0`. Capabilities use their real
 business effect (`read`, `write`, or `external_write`); preparation is expressed
 by producing `prepared_action`, not by a workflow-phase effect. Every parsed
 requirement resolves `task_context` to `required`, `optional`, or `forbidden`,
@@ -30,16 +30,21 @@ message can carry several files. See
 [docs/plugin-authoring/README.md](docs/plugin-authoring/README.md) sections 4.3,
 5.1 and 5.7.
 
-SDK 0.13 adds the ADR-0022 level-2 operator contract: optional `operator_profiles`
-declare a server (application kind/user/group/root, git-excluded bulk paths,
-database, layer-2 services, smoke checks), the supported UNIX layers
-(0 observe / 1 work / 2 services / 3 administration) with per-layer resource
-limits and entry windows, and the role map to capabilities. Typed
-`SessionFacts` travel in `operation_facts` with the stable runtime operator
-error codes (including `OPERATOR_LAYER_NOT_GRANTED` and
-`OPERATOR_CERTIFICATE_EXPIRED`). See
-[docs/operator-profiles.md](docs/operator-profiles.md). The 0.12 path/operation
-schema never reached production and is removed without a shim.
+SDK 0.17.0 adds the ADR-0025 generic UNIX server operator contract:
+optional `operator_profiles` declare independent UNIX layer templates (0 observe / 1 work /
+2 services / 3 administration, not cumulative), an optional absolute non-root
+`workspace_root` or `None`, retained git-excluded `bulk_paths`, layer-2 services, optional
+typed smoke checks, per-layer resource limits and entry windows, and the role map to
+capability ids. No website, git, SQL or PHP stack is required, and there is no application
+kind/user/group or database field. `OperatorEntry` records `server_ref`, `profile_id`,
+`layer`, `justification`, optional `window_seconds` and Host-frozen `host`,
+`bound_fingerprint`, `expires_at`, optional `workspace_root`/`domain_ref`.
+`OperatorHealthFacts` reports one provider account per UNIX identity with profile, server,
+host, user, layer, `connection_mode` (`existing`/`managed`), nullable `workspace_root`, bound
+and structural fingerprints and verifiable `guarantees`. Typed `SessionFacts` travel in
+`operation_facts` with the stable runtime operator error codes (including
+`OPERATOR_LAYER_NOT_GRANTED` and `OPERATOR_CERTIFICATE_EXPIRED`). See
+[docs/unix-operator.md](docs/unix-operator.md).
 SDK 0.12.2 adds optional `OperationFacts.provider_usage` records so plugins can
 report provider usage and native prices. The Host attributes costs from the
 owner of the named credential; plugins must not show platform-paid costs in
@@ -78,7 +83,7 @@ Start with the [plugin authoring guide](docs/plugin-authoring/README.md).
 ## Install
 
 ```bash
-uv add nutria-plugin==0.16.0
+uv add nutria-plugin==0.17.0
 ```
 
 ## Scaffold and validate
@@ -188,8 +193,8 @@ materialize. It does not execute the tool and should be used in a bounded,
 fixture-backed or read-only MCP integration test.
 
 The package exports the strict manifest, capability, provider, reviewable-action,
-operator-profile, session-facts, admin extension/flow, account runtime, connection
-health, bundle, packaging, and signing models/functions documented in
+UNIX operator-profile, entry, health-facts, session-facts, admin extension/flow, account runtime,
+connection-health, bundle, packaging, and signing models/functions documented in
 [`docs/python-api.md`](docs/python-api.md).
 
 ## Bundle and security rules

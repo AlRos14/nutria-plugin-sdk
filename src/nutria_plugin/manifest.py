@@ -280,6 +280,7 @@ class PluginAdminFlowKind(str, Enum):
     """Host-rendered operator flow types supported by the admin frontend."""
 
     EXTERNAL_AUTH = "external_auth"
+    OPERATOR_SETUP = "operator_setup"
 
 
 class PluginAdminFlow(BaseModel):
@@ -797,6 +798,11 @@ class PluginManifest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_operator_profiles(self) -> "PluginManifest":
+        flows = [f for f in self.admin_flows if f.kind == PluginAdminFlowKind.OPERATOR_SETUP]
+        if flows and (not self.operator_profiles or len(flows) != 1):
+            raise ValueError("operator_setup requires operator_profiles and a single setup flow")
+        if len({f.id for f in self.admin_flows}) != len(self.admin_flows):
+            raise ValueError("duplicate admin flow id")
         if self.operator_profiles:
             capability_map = {capability.id: capability for capability in self.capabilities}
             violations = check_operator_profiles(

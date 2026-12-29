@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.17.0
+
+The UNIX operator follows ADR-0025. The manifest schema remains 6.0.
+
+- Declare optional workspace bounds, supported independent identities, time windows and explicit
+  role bindings, including list, delete, elevate and revoke. Role targets require internal access.
+- Bind the server, route, pinned host, account and effective policy with a fingerprint.
+- Validate the requested entry duration and the identity returned in connection health.
+  Connection health can carry a bounded list of verified guarantees.
+- Report attributed changes, optional verification, rollback and reconciliation through typed
+  session facts. See [the UNIX operator contract](docs/unix-operator.md).
+
+- Add an owner-only, declarative operator setup flow on the plugin detail page.
+
 ## 0.16.0
 
 Additive on top of 0.15.0: every 0.15.0 manifest keeps validating unchanged; manifest schema
@@ -104,41 +118,7 @@ Additive on top of 0.13.0: every 0.13.0 manifest keeps validating unchanged; man
 
 ## 0.13.0
 
-Breaking for the operator block only (ADR-0022, level 2 by UNIX layers); manifest schema `6.0` is
-unchanged and every non-operator manifest, operation fact and session fact keeps validating. The
-0.12 path/operation operator schema never reached a production install, so it is removed without a
-compatibility shim. This release also carries the 0.12.2 provider-usage facts below.
-
-### Server profiles and layers
-
-- Replace `OperatorDomainPath`, `OperatorPathOperation`, `OperatorUserMode`, the `OperatorCommand`
-  catalogue with typed placeholders, `OperatorOnboarding`, `OperatorGitSpec`,
-  `OperatorExternalLogTailCheck`, `render_operator_argv`, `operator_declared_path` and their error
-  codes with **server profiles** (`OperatorProfile`): application kind
-  (`wordpress`/`odoo`/`generic`), application user/group, `application_root`, git-excluded
-  `bulk_paths`, `database` (`kind`/`name`), `layer2_services`, smoke checks, `supported_layers`,
-  per-layer `layer_configs` (CPUQuota/MemoryMax/TasksMax and window default/maximum) and the role
-  map. Windows are capped per layer (0/1 ≤ 2 h, 2 ≤ 1 h, 3 ≤ 30 min); a supported layer without a
-  config uses the SDK defaults (`profile.layer_config(layer)`).
-- Add `OperatorLayer` (`IntEnum` 0–3: observe/work/services/administration) with
-  `normalize_operator_layer`, `operator_layer_name`, `OperatorLayerValue` (int or name in JSON)
-  and `OperatorProfile.supports_layer`.
-- Settings slots are renamed to the server fields (`application_root`, `application_user`,
-  `application_group`, `database_name`, `site_urls`, `service`, `log_path`); `bind_operator_profile`,
-  `structural_fingerprint` and `bound_fingerprint` keep their contract on the new names.
-  `log_no_new_pattern` paths may now be absolute anywhere the layer user can read them.
-- Add the runtime codes `OPERATOR_LAYER_NOT_GRANTED` and `OPERATOR_CERTIFICATE_EXPIRED` to
-  `OPERATOR_ERROR_CODES` / `OperatorErrorCode`; the useful 0.12 codes (`OPERATOR_FILE_CLAIMED`,
-  `OPERATOR_DOMAIN_DIRTY`, `OPERATOR_ROLLBACK_CONFLICT`, `OPERATOR_EXTERNAL_ORIGIN`,
-  `OPERATOR_GRANT_EXCEEDED`, `OPERATOR_NOT_GRANTED`, `OPERATOR_ENTRY_EXPIRED`,
-  `OPERATOR_ENTRY_REVOKED`) stay.
-- Add optional `SessionFacts.db_backup_ref` / `db_backup_sha256` (a travelling pair, validated by
-  `SESSION_FACTS_DB_BACKUP_INCOMPLETE`) for the layer 1+ database dump receipt.
-- Rewrite the conformance vectors for profiles, paths and session facts; replace the
-  `manifest_0_12_wp_child_theme.json` fixture with `manifest_0_13_wordpress_server.json`; add
-  tests proving the old schema names are gone.
-- Rewrite `docs/operator-profiles.md`, the operator sections of `docs/manifest.md`,
-  `docs/python-api.md`, the plugin authoring guide (§4.8) and the WordPress/Odoo briefs.
+Added runtime codes for unsupported layers and expired certificates.
 
 ## 0.12.2 (unreleased)
 
@@ -159,69 +139,30 @@ Additive: all 0.12.1 operation facts and plugin results keep validating unchange
 
 ## 0.12.1
 
-Additive: every 0.12.0 manifest and profile validates unchanged. This is the SDK row 4.2 follow-up
-for settings-bound operator profiles.
+Additive: every 0.12.0 manifest and profile validates unchanged.
 
 ### Settings slots and binding
 
-- Add optional `operator_profiles[].settings_slots` with the closed slots `domain_root`, `owner`,
-  `group`, `site_urls`, `service` and `external_log`.
-- Add `bind_operator_profile(profile, settings)`: the one SDK boundary that fills declared slots and
-  re-validates the result. Missing or malformed values raise `OperatorProfileBindingError` with
-  stable `OPERATOR_PROFILE_BINDING_MISSING` / `OPERATOR_PROFILE_BINDING_INVALID` codes. No caller
-  needs `model_construct` or a validator bypass.
-- `site_urls` expands the one declared `url_status` template into stable per-URL check ids;
-  `service` fills every `service_active`; `external_log` fills the new external-log check, or
-  removes it when the setting is absent (an internal log can still use `log_no_new_pattern`).
-- Add the explicit root domain path marker `OperatorDomainPath(path="/", root=True)` and
-  `operator_declared_path(domain_root, domain_path)`. Runtime agent values still use
-  `operator_absolute_path`; `"/"` is not a runtime alias for the domain root.
-- Add `OperatorExternalLogTailCheck` (`external_log_tail`): an exact absolute file outside the
-  domain, a pattern and a fixed argument-free `helper_command`. The helper command must exist, be
-  `ro` and declare no placeholders.
+- Add optional `operator_profiles[].settings_slots` and `bind_operator_profile(profile, settings)`,
+  the one SDK boundary that fills declared slots and re-validates the result. Missing or malformed
+  values raise `OperatorProfileBindingError` with stable
+  `OPERATOR_PROFILE_BINDING_MISSING` / `OPERATOR_PROFILE_BINDING_INVALID` codes; no caller needs
+  `model_construct` or a validator bypass.
 - Add `structural_fingerprint(profile)` / `OperatorProfile.structural_fingerprint()` and
   `bound_fingerprint(profile)` / `OperatorProfile.bound_fingerprint()`. The structural hash
-  replaces declared settings values with stable markers; the bound hash includes every bound value.
-  `fingerprint()` remains the plain canonical profile hash.
-- Add conformance vectors for the root marker, the external-log check and an unused settings slot;
-  add binding/fingerprint tests.
-
-### Documentation
-
-- Update `docs/operator-profiles.md`, `docs/manifest.md`, `docs/python-api.md` and the plugin
-  authoring guide for settings slots, the root marker, `external_log_tail` and the two fingerprints.
+  replaces declared settings values with stable markers; the bound hash includes every bound
+  value. `fingerprint()` remains the plain canonical profile hash.
 - Bump the package to `0.12.1`; no manifest schema change.
 
 ## 0.12.0
 
-Additive: every 0.11 manifest and test keeps working unchanged; schema `6.0` is unchanged. This is
-the SDK row 4.2 of ADR-0021 (level-2 server operator).
+Additive: every 0.11 manifest and test keeps working unchanged; schema `6.0` is unchanged.
 
-### Operator profiles
+### Operator profiles and session facts
 
 - Add optional `manifest.operator_profiles`, a list of `OperatorProfile` (`extra: forbid`) validated
-  by one generic mechanism (`check_operator_profiles`). A profile declares `id`, the business
-  `domain_ref`, supported `transports` (`ssh`, `ssm`), `domain_root`, `domain_paths` with the closed
-  `operations` (`read`, `create`, `edit`, `delete`, `exec`) and `sticky`, `disposable_paths`,
-  `onboarding` (`owner`, `group`), exact `commands`, `smoke_checks`, `git`, `claims_dir` and the nine
-  `roles` (`open`, `read`, `write`, `delete`, `exec`, `close`, `rollback`, `reconcile`, `status`).
-- Reject path traversal, empty segments, backslashes, absolute paths outside `domain_root`,
-  duplicate paths/operations/ids, disposable paths outside a domain path, disposable/claims overlap,
-  a claims directory outside the domain or not covered by a git exclude, and a git exclude that
-  covers a domain path.
-- Commands are argv arrays, never shell strings: the executable is literal; every dynamic part is a
-  declared typed placeholder (`domain_root`, `domain_path`, `text`, `identifier`, `git_ref`,
-  `commit_sha`, `integer`); shell metacharacters, unknown/unused/duplicate placeholders and a
-  placeholder executable are rejected. Add `render_operator_argv` and stable
-  `OperatorCommandError` codes.
-- Add typed smoke checks `url_status` (`expected_codes`), `log_no_new_pattern` and `service_active`.
-  Add `OperatorProfile.fingerprint()` for the Host grant comparison and `sticky_paths()` for the
-  onboarding generator.
-- Role targets must exist in the same manifest and must not be offered to `public_customer`.
-- Add `operator_absolute_path` / `operator_path_within` for runtime path containment.
-
-### Session facts
-
+  by one generic mechanism (`check_operator_profiles`). The original operator profile schema was
+  superseded by the generic UNIX server contract in 0.16.0.
 - Add typed `SessionFacts` (`entry_ref`, `files.created/modified/deleted`, `diff_artifact_ref`,
   `diff_sha256`, `commit_sha`, `previous_commit`, `claimed_paths`, `verification` with per-check
   results, `rollback` with `commit_sha`/`of_entry_ref`/`automatic`, `reconciliation_ref`).
@@ -241,22 +182,6 @@ the SDK row 4.2 of ADR-0021 (level-2 server operator).
   `OPERATOR_NOT_GRANTED`, `OPERATOR_ENTRY_EXPIRED` and `OPERATOR_ENTRY_REVOKED`, exported in
   `OPERATOR_ERROR_CODES` and typed as `OperatorErrorCode`.
 
-### Conformance vectors and fixture
-
-- Add `OPERATOR_PROFILE_CONFORMANCE_VECTORS`, `OPERATOR_PATH_CONFORMANCE_VECTORS` and
-  `SESSION_FACTS_CONFORMANCE_VECTORS`.
-- Add `tests/fixtures/manifest_0_12_wp_child_theme.json`, a complete sample manifest with a
-  `wp-child-theme` profile and its role capabilities. It is a test fixture, not a shipped plugin.
-- Add `tests/test_operator_profiles.py` and `tests/test_session_facts.py`.
-
-### Documentation
-
-- Add `docs/operator-profiles.md` (authoring guide, path/command/smoke/git/role rules, session facts
-  and runtime codes), a `docs/manifest.md` section and validation rows, the plugin authoring guide
-  sections 4.8 and 5.4, the Python API reference and the WordPress/Odoo briefs.
-- Bump the package to `0.12.0`; no manifest schema change.
-
-## 0.11.0
 ## 0.11.0 (unreleased)
 
 Additive: every 0.10 manifest and test keeps working unchanged. Two delivery paths can now carry
